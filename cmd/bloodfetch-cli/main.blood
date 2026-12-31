@@ -1,0 +1,49 @@
+/// bloodfetch entry point: parses argv, collects live readings through `bloodfetch.probe`,
+/// and renders them with the pure `bloodfetch` library.
+namespace bloodfetch_cli
+
+fn write_out(s: str) -> u8 needs { std.sys.Stdio } {
+    try {
+        let _ = std.sys.Stdio.write_out_or_broken_pipe(s)?
+        0
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            std.sys.Stdio.eprintln("bloodfetch: stdout: $kind")
+            2
+        },
+    }
+}
+
+fn run(opts: Options) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio, std.os.Libc, std.mem.Arena, bloodfetch.probe.HostSys } {
+    let f = bloodfetch.probe.collect()
+    if opts.json {
+        let body = std.json.encode_pretty(f)
+        return write_out("${body}\n")
+    }
+    let color = bloodfetch.probe.color_plan(opts.no_color)
+    let width = match opts.width {
+        .Some(n) => n,
+        .None => bloodfetch.probe.terminal_width(),
+    }
+    let logo = bloodfetch.resolve_logo(f, opts.logo, opts.no_logo)
+    let theme = bloodfetch.find_theme(opts.theme) ?? bloodfetch.Theme.blood()
+    let ropts = bloodfetch.RenderOpts { width, color, compact: opts.compact, logo, theme }
+    write_out(bloodfetch.render_fetch(f, ropts))
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Argv, std.os.Libc, std.mem.Arena, bloodfetch.probe.HostSys } {
+        std.sys.Process.ignore_sigpipe()
+        match parse_args(std.os.args()) {
+            .Help { message } => write_out(message),
+            .Version { message } => write_out(message),
+            .ListLogos => write_out(catalog_text()),
+            .ListThemes => write_out(theme_catalog_text()),
+            .Bad { message } => {
+                std.sys.Stdio.eprintln(message.trim_end())
+                2
+            }
+            .Run { opts } => run(opts),
+        }
+    }
+}

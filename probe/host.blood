@@ -1,0 +1,63 @@
+/// The FFI boundary for the probe package: two Linux libc calls behind one public extern
+/// service, plus tiny typed wrappers. Core `bloodfetch` has no FFI and never loads this.
+namespace bloodfetch.probe
+
+@repr(C)
+struct StatVfs {
+    bsize: u64
+    frsize: u64
+    blocks: u64
+    bfree: u64
+    bavail: u64
+    files: u64
+    ffree: u64
+    favail: u64
+    fsid: u64
+    flag: u64
+    namemax: u64
+    spare: [u64; 6]
+}
+
+@derive(Copy)
+@repr(C)
+struct WinSize {
+    ws_row: u16
+    ws_col: u16
+    ws_xpixel: u16
+    ws_ypixel: u16
+}
+
+/// The two host syscalls this adapter needs. Consumers that use `bloodfetch.probe` provide
+/// this in `main` alongside `std.sys.Host`; callers that only render their own `Fetch` never
+/// mention it.
+pub shareable extern service HostSys {
+    @target(os: "linux")
+    priv fn statvfs(path: std.ffi.CStr, mut buf: StatVfs) -> i32 = "statvfs"
+    @target(os: "linux")
+    priv fn ioctl(fd: i32, request: u64, mut ws: WinSize) -> i32 = "ioctl"
+}
+
+/// Used and available bytes on the filesystem mounted at `/`, via `statvfs(3)`.
+pub fn root_usage() -> (u64, u64) needs { std.os.Libc, std.mem.Arena, HostSys } {
+    if !(std.os.target() is .Linux) { return (0, 0) }
+    let c = std.ffi.CStr.from_str("/") catch { std.Malformed { .. } => return (0, 0) }
+    let buf = StatVfs {
+        bsize: 0, frsize: 0, blocks: 0, bfree: 0, bavail: 0, files: 0, ffree: 0, favail: 0,
+        fsid: 0, flag: 0, namemax: 0, spare: [0; 6],
+    }
+    let rc = HostSys.statvfs(c, mut buf)
+    let unit = if buf.frsize > 0 { buf.frsize } else { buf.bsize }
+    if rc != 0 || unit == 0 { return (0, 0) }
+    let total = std.u64.saturating_mul(buf.blocks, unit)
+    let free = std.u64.saturating_mul(buf.bavail, unit)
+    let used = if total > free { total - free } else { 0 }
+    (used, total)
+}
+
+/// Width in cells reported by `ioctl(TIOCGWINSZ)` on stdout, or 0 when unavailable.
+pub fn window_columns() -> u64 needs { HostSys } {
+    if !(std.os.target() is .Linux) { return 0 }
+    let ws = WinSize { ws_row: 0, ws_col: 0, ws_xpixel: 0, ws_ypixel: 0 }
+    let rc = HostSys.ioctl(1, 0x5413, mut ws)
+    if rc == 0 && ws.ws_col > 0 { ws.ws_col.to_u64() } else { 0 }
+}

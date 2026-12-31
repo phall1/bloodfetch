@@ -1,0 +1,32 @@
+/// `bloodfetch` — a system fetch renderer and data model you can embed in other Blood programs.
+///
+/// The package is pure: `caps: []`, no FFI, no ambient host access. A caller supplies a `Fetch`
+/// (from a live probe, a remote host, a test fixture, or a merge of several machines), picks a
+/// `Theme` and optional `Logo`, and gets back a newline-terminated `str` ready to print.
+///
+/// ```blood
+/// let text = bloodfetch.render_fetch(fetch, bloodfetch.RenderOpts {
+///     width: 80,
+///     color: bloodfetch.ColorPlan { enabled: true, truecolor: true },
+///     compact: false,
+///     logo: bloodfetch.find("ubuntu"),
+///     theme: bloodfetch.Theme.ember(),
+/// })
+/// ```
+///
+/// Live Linux readings live in the separate `bloodfetch.probe` workspace member, which preserves
+/// this package's purity; see the README for the full API.
+///
+/// Seams:
+/// - `Fetch` is the value boundary. Every field is public and every optional reading is an
+///   `Option`; constructive callers start from `Fetch.empty()`.
+/// - `parse.blood` holds pure parsers for `/proc` formats, sizes, and display-name cleanup.
+/// - `theme.blood` owns `Rgb`, `Theme`, `ColorPlan`, SGR encoding, and the curated themes.
+/// - `logo.blood` owns fixed-width art, aliases, and distro resolution.
+/// - `render.blood` owns layout, row selection, meters, and ANSI painting.
+/// - Host probing is deliberately outside this package: see `bloodfetch.probe`.
+namespace bloodfetch
+
+/// The package version as a bare semver triple. `bloodfetch-cli` derives its `--version` line
+/// from this, so the manifest and the program cannot drift apart in source.
+pub const VERSION: str = "0.2.0"

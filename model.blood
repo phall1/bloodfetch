@@ -1,4 +1,5 @@
 /// The forgiving data model: every probe lands here, missing readings are None or zero.
+/// This is the value seam between host collection and pure rendering.
 namespace bloodfetch
 
 @derive(Eq, Show, std.Json)
@@ -19,6 +20,10 @@ pub struct Fetch {
     pub kernel: str,
     pub uptime_seconds: u64,
     pub uptime: str,
+    /// Three load averages, space-separated: `0.42 0.31 0.25`.
+    pub load_average: Option<str>,
+    /// Count of numeric `/proc` directories, or another caller's process total.
+    pub processes: Option<u64>,
     pub packages: Option<u64>,
     pub package_manager: Option<str>,
     pub shell: str,
@@ -34,6 +39,8 @@ pub struct Fetch {
     pub disk_used_bytes: u64,
     pub disk_total_bytes: u64,
     pub ip_addresses: Vec<str>,
+    /// Package or SoC temperature in whole degrees Celsius.
+    pub temperature_c: Option<u64>,
     pub battery: Option<Battery>,
 }
 
@@ -49,6 +56,8 @@ pub fn Fetch.empty() -> Fetch {
         kernel: "",
         uptime_seconds: 0,
         uptime: "0s",
+        load_average: .None,
+        processes: .None,
         packages: .None,
         package_manager: .None,
         shell: "sh",
@@ -64,6 +73,7 @@ pub fn Fetch.empty() -> Fetch {
         disk_used_bytes: 0,
         disk_total_bytes: 0,
         ip_addresses: [],
+        temperature_c: .None,
         battery: .None,
     }
 }

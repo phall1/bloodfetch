@@ -1,0 +1,13 @@
+/// `bloodfetch.probe`: the Linux host adapter for `bloodfetch`. All `/proc`, `/sys`, environment,
+/// optional process calls, and FFI live here; the core library never touches the host. Callers
+/// provide `bloodfetch.probe.HostSys` (and the std host layers) in `main`, or inject their own
+/// `Fetch` into the renderer without using this package at all.
+Package {
+    name: "bloodfetch.probe"
+    version: "0.2.0"
+    src: "."
+    deps: [Dep { name: "bloodfetch", caps: [] }]
+    caps: [.Env, .Fs, .Process, .Stdio]
+    test_caps: [.Env, .Fs, .Process, .Stdio]
+    ffi: Ffi { symbols: ["statvfs", "ioctl"] }
+}

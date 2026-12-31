@@ -1,24 +1,26 @@
 namespace bloodfetch
 
 test "theme ramp endpoints and midpoint" {
-    let hot = ramp(0, 255)
+    let t = Theme.blood()
+    let hot = t.ramp(0, 255)
     assert hot.r == 255 && hot.g == 94 && hot.b == 138
-    let ox = ramp(255, 255)
+    let ox = t.ramp(255, 255)
     assert ox.r == 82 && ox.g == 7 && ox.b == 26
-    let mid = ramp(128, 255)
+    let mid = t.ramp(128, 255)
     assert mid.r == 224 && mid.g == 18 && mid.b == 57
-    let anchored = ramp(500, 255)
+    let anchored = t.ramp(500, 255)
     assert anchored.r == 82
 }
 
 test "theme labels stay in the bright half" {
-    let first = label_rgb(0, 14)
+    let t = Theme.blood()
+    let first = t.label(0, 14)
     assert first.r == 255
-    let last = label_rgb(13, 14)
+    let last = t.label(13, 14)
     assert last.r == 215
-    let single = label_rgb(0, 1)
+    let single = t.label(0, 1)
     assert single.r == 255
-    assert label_rgb(99, 14) == last
+    assert t.label(99, 14) == last
 }
 
 test "theme xterm256 quantisation" {
@@ -41,18 +43,45 @@ test "theme sgr encoders" {
     assert palette_swatch(15) == "\u{1b}[107m  \u{1b}[0m"
 }
 
-test "theme bars" {
-    let a = bar_fill_rgb(0, 10)
-    let b = bar_fill_rgb(9, 10)
+test "theme bars use the theme ramp and dim cell" {
+    let t = Theme.blood()
+    let a = t.bar_fill(0, 10)
+    let b = t.bar_fill(9, 10)
     assert a != b
-    assert bar_empty_rgb().r == 74
+    assert t.bar_empty.r == 74
     assert ColorPlan.off().enabled == false
 }
 
-test "theme color plan honours flags" {
-    provide { std.sys.Host, std.os.Libc } {
-        let off = color_plan(true)
-        assert !off.enabled
-        assert !off.truecolor
+test "theme catalog lists every theme with stable ids" {
+    let catalog = catalog_themes()
+    assert catalog.len() == 6
+    assert catalog[0].id == "blood"
+    let ids: Vec<str> = ["blood", "ember", "frost", "ghost", "plasma", "toxin"]
+    for id in ids {
+        assert find_theme(id) is .Some(_)
+        let canonical = canonical_theme_id(id)
+        assert canonical == id
     }
+}
+
+test "theme aliases resolve to canonical themes" {
+    assert canonical_theme_id("Default") == "blood"
+    assert canonical_theme_id("red") == "blood"
+    assert canonical_theme_id(" ice ") == "frost"
+    assert canonical_theme_id("mono") == "ghost"
+    assert canonical_theme_id("violet") == "plasma"
+    assert canonical_theme_id("venom") == "toxin"
+    assert canonical_theme_id("nope") == "nope"
+    assert find_theme("nope") is .None
+    assert find_theme("fire") is .Some(_)
+}
+
+test "theme palette hex and previews" {
+    let t = Theme.blood()
+    assert rgb_hex(Rgb { r: 255, g: 94, b: 138 }) == "#ff5e8a"
+    assert t.palette_hex() == "#ff5e8a #ff2a5c #e01239 #960c2a #52071a"
+    let preview = t.preview(true)
+    assert preview.contains("\u{1b}[38;2;255;94;138m")
+    assert preview.contains("████")
+    assert t.preview(false).contains("\u{1b}[38;5;")
 }

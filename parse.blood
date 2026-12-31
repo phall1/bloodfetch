@@ -602,3 +602,38 @@ pub fn wm_display(comm: str) -> str {
     else if comm == "jwm" { "JWM" }
     else { "" }
 }
+
+fn numeric_token(s: str) -> bool {
+    if s.len() == 0 { return false }
+    let dots = 0u64
+    let digits = 0u64
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b >= '0' && b <= '9' { digits += 1 }
+        else if b == '.' { dots += 1; if dots > 1 { return false } }
+        else { return false }
+    }
+    digits > 0
+}
+
+/// First three fields of `/proc/loadavg` as `"0.42 0.31 0.25"`; junk returns `.None`.
+pub fn parse_loadavg(text: str) -> Option<str> {
+    let parts = collapse_spaces(text).split(" ")
+    if parts.len() < 3 { return .None }
+    let one = parts[0].clone()
+    let two = parts[1].clone()
+    let three = parts[2].clone()
+    if !numeric_token(one) || !numeric_token(two) || !numeric_token(three) { return .None }
+    .Some("${one} ${two} ${three}")
+}
+
+/// Sysfs temperature in millidegrees Celsius -> rounded whole degrees in 1..=150.
+pub fn parse_temp_c(text: str) -> Option<u64> {
+    let t = text.trim()
+    if t.len() == 0 { return .None }
+    let milli = std.num.parse_u64(t) catch { std.Malformed { .. } | std.Overflow { .. } => return .None }
+    if milli == 0 || milli > 150_000 { return .None }
+    let degrees = (milli + 500) / 1000
+    if degrees == 0 || degrees > 150 { return .None }
+    .Some(degrees)
+}

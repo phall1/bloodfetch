@@ -195,7 +195,7 @@ else
   if [ -n "${BLOODFETCH_TAG:-}" ]; then
     case "$BLOODFETCH_TAG" in
       v*) tag=$BLOODFETCH_TAG ;;
-      *) die "BLOODFETCH_TAG must look like v0.1.0" ;;
+      *) die "BLOODFETCH_TAG must look like v0.2.0" ;;
     esac
   else
     tag=$(resolve_latest_tag "$REPO")

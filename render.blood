@@ -6,12 +6,16 @@ pub struct RenderOpts {
     pub color: ColorPlan,
     pub compact: bool,
     pub logo: Option<Logo>,
+    pub theme: Theme,
 }
 
-struct Row {
-    label: str,
-    value: str,
-    percent: Option<u64>,
+/// One rendered reading row. Exposed so callers can build their own presentation on top of
+/// the same row-selection logic (`build_rows`) without going through `render_fetch`.
+@derive(Eq, Show)
+pub struct Row {
+    pub label: str,
+    pub value: str,
+    pub percent: Option<u64>,
 }
 
 const LOGO_GAP: u64 = 3
@@ -35,6 +39,10 @@ pub fn build_rows(f: Fetch, compact: bool) -> Vec<Row> {
     }
     if f.kernel.len() > 0 { rows.push(row("Kernel", f.kernel)) }
     if f.uptime.len() > 0 { rows.push(row("Uptime", f.uptime)) }
+    if !compact {
+        if f.load_average is .Some(load) && load.len() > 0 { rows.push(row("Load", load)) }
+        if f.processes is .Some(count) { rows.push(row("Processes", "${count}")) }
+    }
     if f.packages is .Some(count) {
         let manager = f.package_manager ?? "system"
         rows.push(row("Packages", "${count} (${manager})"))
@@ -49,6 +57,7 @@ pub fn build_rows(f: Fetch, compact: bool) -> Vec<Row> {
     if f.cpu.len() > 0 { rows.push(row("CPU", f.cpu)) }
     if !compact {
         if f.gpu is .Some(gpu) && gpu.len() > 0 { rows.push(row("GPU", gpu)) }
+        if f.temperature_c is .Some(celsius) { rows.push(row("Temp", "${celsius}°C")) }
     }
     if f.memory_total_bytes > 0 {
         let value = "${format_size(f.memory_used_bytes)} / ${format_size(f.memory_total_bytes)}"
@@ -98,8 +107,8 @@ fn meter_cells(value_width: u64, value_cells: u64) -> u64 {
     0
 }
 
-/// Rendered meter cells, already coloured; empty cells use a dim block.
-fn render_meter(pct: u64, cells: u64, color: ColorPlan) -> str {
+/// Rendered meter cells, already coloured; empty cells use the theme's dim block.
+fn render_meter(pct: u64, cells: u64, color: ColorPlan, theme: Theme) -> str {
     let clamped = if pct > 100 { 100 } else { pct }
     let filled = (clamped * cells + 50) / 100
     let out = ""
@@ -108,7 +117,7 @@ fn render_meter(pct: u64, cells: u64, color: ColorPlan) -> str {
         let on = i < filled
         let glyph = if on { "█" } else { "░" }
         if color.enabled {
-            let rgb = if on { bar_fill_rgb(i, cells) } else { bar_empty_rgb() }
+            let rgb = if on { theme.bar_fill(i, cells) } else { theme.bar_empty }
             out.push(sgr_fg(rgb, color.truecolor))
             out.push(glyph)
             out.push(sgr_reset())
@@ -130,13 +139,13 @@ fn paint_bold(text: str, rgb: Rgb, color: ColorPlan) -> str {
     "${sgr_bold_fg(rgb, color.truecolor)}${text}${sgr_reset()}"
 }
 
-fn underline(width: u64, color: ColorPlan) -> str {
+fn underline(width: u64, color: ColorPlan, theme: Theme) -> str {
     let out = ""
     let cells = if width == 0 { 1 } else { width }
     let i = 0u64
     while i < cells {
         if color.enabled {
-            let rgb = ramp(i * 200 / cells, 255)
+            let rgb = theme.ramp(i * 200 / cells, 255)
             out.push(sgr_fg(rgb, color.truecolor))
             out.push("─")
             out.push(sgr_reset())
@@ -148,14 +157,14 @@ fn underline(width: u64, color: ColorPlan) -> str {
     out
 }
 
-fn header_lines(f: Fetch, info_width: u64, color: ColorPlan) -> Vec<str> {
+fn header_lines(f: Fetch, info_width: u64, color: ColorPlan, theme: Theme) -> Vec<str> {
     let user = if f.user.len() > 0 { f.user } else { "user" }
     let host = if f.host.len() > 0 { f.host } else { "host" }
     let plain_w = display_width(user) + 1 + display_width(host)
     let header = if color.enabled {
-        let hot: Rgb = Rgb { r: 255, g: 94, b: 138 }
-        let deep: Rgb = Rgb { r: 255, g: 42, b: 92 }
-        let at = paint("@", dim_rgb(), color)
+        let hot: Rgb = theme.stops[0]
+        let deep: Rgb = theme.stops[1]
+        let at = paint("@", theme.dim, color)
         "${paint_bold(user, hot, color)}${at}${paint_bold(host, deep, color)}"
     } else {
         "${user}@${host}"
@@ -169,14 +178,14 @@ fn header_lines(f: Fetch, info_width: u64, color: ColorPlan) -> Vec<str> {
         let flat = "${user}@${host}"
         for part in hard_split(flat, info_width) {
             if color.enabled {
-                let hot: Rgb = Rgb { r: 255, g: 94, b: 138 }
+                let hot: Rgb = theme.stops[0]
                 lines.push(paint_bold(part, hot, color))
             } else {
                 lines.push(part.clone())
             }
         }
     }
-    lines.push(underline(rule_w, color))
+    lines.push(underline(rule_w, color, theme))
     lines
 }
 
@@ -188,13 +197,13 @@ fn info_lines(f: Fetch, opts: RenderOpts, info_width: u64) -> Vec<str> {
     let label_col = label_max + 2
     let value_width = if width > label_col + 8 { width - label_col } else { 8 }
     let out: Vec<str> = []
-    for line in header_lines(f, width, opts.color) { out.push(line.clone()) }
+    for line in header_lines(f, width, opts.color, opts.theme) { out.push(line.clone()) }
     let idx = 0u64
     let count = rows.len()
     for r in rows {
         let label_plain = "${r.label}:"
         let pad = if label_col > display_width(label_plain) { label_col - display_width(label_plain) } else { 1 }
-        let label_rgb = label_rgb(idx, count)
+        let label_rgb = opts.theme.label(idx, count)
         let label_text = paint_bold(label_plain, label_rgb, opts.color)
         let indent = "${label_text}${spaces(pad)}"
         let blank_indent = spaces(label_col)
@@ -206,14 +215,14 @@ fn info_lines(f: Fetch, opts: RenderOpts, info_width: u64) -> Vec<str> {
         let prefix_w = if has_meter { cells + 6 } else { 0 }
         let text_width = if has_meter { value_width - prefix_w } else { value_width }
         if r.percent is .Some(pct) && has_meter {
-            let meter = render_meter(pct, cells, opts.color)
+            let meter = render_meter(pct, cells, opts.color, opts.theme)
             let pct_plain = pad_left("${pct}%", 4)
-            let pct_text = paint(pct_plain, ramp(128, 255), opts.color)
+            let pct_text = paint(pct_plain, opts.theme.ramp(128, 255), opts.color)
             let prefix = "${meter} ${pct_text} "
             let lines = wrap_text(r.value, text_width)
             let li = 0u64
             for part in lines {
-                let shown = paint(part, value_rgb(), opts.color)
+                let shown = paint(part, opts.theme.value, opts.color)
                 if li == 0 {
                     out.push("${indent}${prefix}${shown}")
                 } else {
@@ -225,7 +234,7 @@ fn info_lines(f: Fetch, opts: RenderOpts, info_width: u64) -> Vec<str> {
             let lines = wrap_text(r.value, text_width)
             let li = 0u64
             for part in lines {
-                let shown = paint(part, value_rgb(), opts.color)
+                let shown = paint(part, opts.theme.value, opts.color)
                 if li == 0 {
                     out.push("${indent}${shown}")
                 } else {
@@ -256,7 +265,7 @@ fn info_lines(f: Fetch, opts: RenderOpts, info_width: u64) -> Vec<str> {
     out
 }
 
-fn render_logo(logo: Logo, color: ColorPlan) -> Vec<str> {
+fn render_logo(logo: Logo, color: ColorPlan, theme: Theme) -> Vec<str> {
     let out: Vec<str> = []
     let total = logo.lines.len()
     let i = 0u64
@@ -264,7 +273,7 @@ fn render_logo(logo: Logo, color: ColorPlan) -> Vec<str> {
         if line.len() == 0 {
             out.push("")
         } else if color.enabled {
-            let rgb = ramp(i * 255 / (if total > 1 { total - 1 } else { 1 }), 255)
+            let rgb = theme.ramp(i * 255 / (if total > 1 { total - 1 } else { 1 }), 255)
             out.push("${sgr_fg(rgb, color.truecolor)}${line}${sgr_reset()}")
         } else {
             out.push(line.clone())
@@ -283,7 +292,7 @@ pub fn render_fetch(f: Fetch, opts: RenderOpts) -> str {
             for line in info_lines(f, opts, width) { lines.push(line.clone()) }
         }
         .Some(logo) => {
-            let art = render_logo(logo, opts.color)
+            let art = render_logo(logo, opts.color, opts.theme)
             let logo_w = max_line_width(logo.lines)
             let side_by_side = width >= logo_w + LOGO_GAP + SIDE_MIN_INFO
             if logo_w > width {

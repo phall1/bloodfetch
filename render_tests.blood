@@ -38,6 +38,8 @@ fn sample() -> Fetch {
         kernel: "7.0.0-1022-gcp",
         uptime_seconds: 3661,
         uptime: "1h 1m",
+        load_average: .Some("0.42 0.31 0.25"),
+        processes: .Some(241),
         packages: .Some(1169),
         package_manager: .Some("dpkg"),
         shell: "zsh 5.9",
@@ -46,6 +48,7 @@ fn sample() -> Fetch {
         cpu: "Intel Xeon Platinum 8581C (32 cores) @ 2.10GHz",
         cpu_cores: 32,
         gpu: .Some("NVIDIA GeForce RTX 4090"),
+        temperature_c: .Some(47),
         memory_used_bytes: 17_179_869_184,
         memory_total_bytes: 34_359_738_368,
         swap_used_bytes: 1_073_741_824,
@@ -58,7 +61,11 @@ fn sample() -> Fetch {
 }
 
 fn opts(w: u64, color: ColorPlan, compact: bool, logo: Option<Logo>) -> RenderOpts {
-    RenderOpts { width: w, color, compact, logo: logo.clone() }
+    opts_theme(w, color, compact, logo, Theme.blood())
+}
+
+fn opts_theme(w: u64, color: ColorPlan, compact: bool, logo: Option<Logo>, theme: Theme) -> RenderOpts {
+    RenderOpts { width: w, color, compact, logo: logo.clone(), theme }
 }
 
 test "render plain includes all rows" {
@@ -69,6 +76,9 @@ test "render plain includes all rows" {
     assert text.contains("1169 (dpkg)")
     assert text.contains("GNOME (Wayland)")
     assert text.contains("NVIDIA GeForce RTX 4090")
+    assert text.contains("0.42 0.31 0.25")
+    assert text.contains("241")
+    assert text.contains("47°C")
     assert text.contains("Battery:")
     assert text.contains("Charging")
     assert text.contains("Swap:")
@@ -92,6 +102,8 @@ test "render compact drops extras and meters" {
     assert !text.contains("NVIDIA")
     assert !text.contains("Battery")
     assert !text.contains("Swap")
+    assert !text.contains("0.42 0.31 0.25")
+    assert !text.contains("47°C")
     assert !text.contains("█")
     assert !text.contains("░")
     assert max_plain_width(text) <= 60
@@ -126,6 +138,17 @@ test "render compact colour skips palette but keeps style" {
     assert !text.contains("\u{1b}[40m  ")
     assert text.contains("\u{1b}[1;38;2;")
     assert max_plain_width(text) <= 70
+}
+
+test "render honours a custom theme" {
+    let color = ColorPlan { enabled: true, truecolor: true }
+    let frost = render_fetch(sample(), opts_theme(80, color, false, .None, Theme.frost()))
+    assert frost.contains("\u{1b}[1;38;2;208;246;255m")
+    assert frost.contains("\u{1b}[1;38;2;112;222;255m")
+    assert !frost.contains("38;2;255;94;138")
+    let plain = render_fetch(sample(), opts_theme(80, ColorPlan.off(), false, .None, Theme.ember()))
+    let blood_plain = render_fetch(sample(), opts(80, ColorPlan.off(), false, .None))
+    assert plain == blood_plain
 }
 
 test "render side-by-side with logo at 80 columns" {
@@ -200,11 +223,14 @@ test "render empty fetch degrades gracefully" {
 
 test "render rows order and labels" {
     let rows = build_rows(sample(), false)
-    assert rows.len() == 15
+    assert rows.len() == 18
     assert rows[0].label == "OS"
     assert rows[0].value == "Ubuntu 26.04.1 LTS x86_64"
     assert rows[1].label == "Host"
     assert rows[rows.len() - 1].label == "Battery"
+    assert rows[4].label == "Load"
+    assert rows[5].label == "Processes"
+    assert rows[12].label == "Temp"
     let compact = build_rows(sample(), true)
     assert compact.len() == 10
     for row in compact {

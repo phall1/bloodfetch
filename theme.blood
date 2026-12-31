@@ -1,4 +1,5 @@
-/// The Blood palette, gradient ramp, and ANSI/256-colour encoders.
+/// Colour values, curated themes, the Blood ramp, and truecolor/xterm-256 ANSI encoders.
+/// Pure: no environment reads here. Host colour policy lives in `bloodfetch.probe.term`.
 namespace bloodfetch
 
 @derive(Copy, Eq, Show)
@@ -18,29 +19,149 @@ pub fn ColorPlan.off() -> ColorPlan {
     ColorPlan { enabled: false, truecolor: false }
 }
 
-/// Decide color from the standard environment contract: NO_COLOR, FORCE_COLOR, CLICOLOR,
-/// TERM=dumb and tty detection through std, then pick truecolor or 256-colour output.
-pub fn color_plan(no_color: bool) -> ColorPlan needs { std.sys.Env, std.sys.Stdio, std.os.Libc } {
-    if no_color { return ColorPlan.off() }
-    if !std.sys.ColorMode.Auto.is_enabled(1) { return ColorPlan.off() }
-    let truecolor = env_truecolor()
-    ColorPlan { enabled: true, truecolor }
+/// One palette: five gradient stops from hot to deep, a value ink, a dim accent, and the
+/// empty-meter cell colour. `Theme` is data, so custom themes are ordinary values.
+@derive(Copy, Eq, Show)
+pub struct Theme {
+    pub stops: [Rgb; 5],
+    pub value: Rgb,
+    pub dim: Rgb,
+    pub bar_empty: Rgb,
 }
 
-fn env_truecolor() -> bool needs { std.sys.Env } {
-    if std.sys.Env.var("COLORTERM") is .Some(v) {
-        let low = std.text.ascii_lower_str(v)
-        if low.contains("truecolor") || low.contains("24bit") { return true }
+@derive(Eq, Show)
+pub struct ThemeInfo {
+    pub id: str,
+    pub name: str,
+    pub blurb: str,
+}
+
+pub fn Theme.blood() -> Theme {
+    Theme {
+        stops: [
+            Rgb { r: 255, g: 94, b: 138 },
+            Rgb { r: 255, g: 42, b: 92 },
+            Rgb { r: 224, g: 18, b: 57 },
+            Rgb { r: 150, g: 12, b: 42 },
+            Rgb { r: 82, g: 7, b: 26 },
+        ],
+        value: Rgb { r: 242, g: 233, b: 237 },
+        dim: Rgb { r: 123, g: 62, b: 78 },
+        bar_empty: Rgb { r: 74, g: 30, b: 42 },
     }
-    if std.sys.Env.var("TERM") is .Some(v) {
-        let low = std.text.ascii_lower_str(v)
-        if low.contains("direct") || low.contains("truecolor") || low.contains("kitty")
-            || low.contains("ghostty") || low.contains("wezterm") || low.contains("alacritty")
-            || low.contains("foot") || low.contains("contour") || low.contains("rio") {
-            return true
-        }
+}
+
+pub fn Theme.ember() -> Theme {
+    Theme {
+        stops: [
+            Rgb { r: 255, g: 196, b: 84 },
+            Rgb { r: 255, g: 140, b: 66 },
+            Rgb { r: 240, g: 74, b: 40 },
+            Rgb { r: 170, g: 36, b: 28 },
+            Rgb { r: 66, g: 14, b: 16 },
+        ],
+        value: Rgb { r: 250, g: 239, b: 229 },
+        dim: Rgb { r: 140, g: 86, b: 64 },
+        bar_empty: Rgb { r: 76, g: 40, b: 32 },
     }
-    false
+}
+
+pub fn Theme.frost() -> Theme {
+    Theme {
+        stops: [
+            Rgb { r: 208, g: 246, b: 255 },
+            Rgb { r: 112, g: 222, b: 255 },
+            Rgb { r: 40, g: 164, b: 255 },
+            Rgb { r: 32, g: 86, b: 204 },
+            Rgb { r: 12, g: 22, b: 70 },
+        ],
+        value: Rgb { r: 232, g: 242, b: 252 },
+        dim: Rgb { r: 72, g: 110, b: 150 },
+        bar_empty: Rgb { r: 30, g: 46, b: 76 },
+    }
+}
+
+pub fn Theme.ghost() -> Theme {
+    Theme {
+        stops: [
+            Rgb { r: 255, g: 255, b: 255 },
+            Rgb { r: 206, g: 210, b: 224 },
+            Rgb { r: 142, g: 150, b: 172 },
+            Rgb { r: 76, g: 84, b: 106 },
+            Rgb { r: 26, g: 30, b: 44 },
+        ],
+        value: Rgb { r: 238, g: 240, b: 246 },
+        dim: Rgb { r: 104, g: 110, b: 128 },
+        bar_empty: Rgb { r: 44, g: 48, b: 62 },
+    }
+}
+
+pub fn Theme.plasma() -> Theme {
+    Theme {
+        stops: [
+            Rgb { r: 255, g: 168, b: 246 },
+            Rgb { r: 228, g: 104, b: 255 },
+            Rgb { r: 150, g: 92, b: 255 },
+            Rgb { r: 82, g: 58, b: 198 },
+            Rgb { r: 28, g: 18, b: 74 },
+        ],
+        value: Rgb { r: 242, g: 234, b: 250 },
+        dim: Rgb { r: 116, g: 86, b: 150 },
+        bar_empty: Rgb { r: 46, g: 34, b: 78 },
+    }
+}
+
+pub fn Theme.toxin() -> Theme {
+    Theme {
+        stops: [
+            Rgb { r: 216, g: 255, b: 94 },
+            Rgb { r: 144, g: 255, b: 58 },
+            Rgb { r: 46, g: 224, b: 110 },
+            Rgb { r: 16, g: 138, b: 88 },
+            Rgb { r: 6, g: 44, b: 32 },
+        ],
+        value: Rgb { r: 236, g: 248, b: 235 },
+        dim: Rgb { r: 66, g: 124, b: 86 },
+        bar_empty: Rgb { r: 28, g: 62, b: 46 },
+    }
+}
+
+/// Built-in themes in display order: the default first, then alphabetically.
+pub fn catalog_themes() -> Vec<ThemeInfo> {
+    let out: Vec<ThemeInfo> = []
+    out.push(ThemeInfo { id: "blood", name: "Blood", blurb: "hot pink to oxblood (default)" })
+    out.push(ThemeInfo { id: "ember", name: "Ember", blurb: "gold through orange to charred red" })
+    out.push(ThemeInfo { id: "frost", name: "Frost", blurb: "pale ice to deep cobalt" })
+    out.push(ThemeInfo { id: "ghost", name: "Ghost", blurb: "white to graphite monochrome" })
+    out.push(ThemeInfo { id: "plasma", name: "Plasma", blurb: "lilac through violet to midnight" })
+    out.push(ThemeInfo { id: "toxin", name: "Toxin", blurb: "acid lime to deep venom green" })
+    out
+}
+
+/// Canonical theme id for a `--theme` argument or stored preference.
+pub fn canonical_theme_id(raw: str) -> str {
+    let id = std.text.ascii_lower_str(raw.trim())
+    if id.len() == 0 { return "" }
+    if id == "default" || id == "red" { return "blood" }
+    if id == "fire" { return "ember" }
+    if id == "ice" || id == "icy" || id == "blue" { return "frost" }
+    if id == "mono" || id == "gray" || id == "grey" { return "ghost" }
+    if id == "violet" || id == "purple" { return "plasma" }
+    if id == "toxic" || id == "neon" || id == "venom" { return "toxin" }
+    id
+}
+
+/// Look up a theme by id or alias. Unknown names return `.None`.
+pub fn find_theme(raw: str) -> Option<Theme> {
+    match canonical_theme_id(raw) {
+        "blood" => .Some(Theme.blood()),
+        "ember" => .Some(Theme.ember()),
+        "frost" => .Some(Theme.frost()),
+        "ghost" => .Some(Theme.ghost()),
+        "plasma" => .Some(Theme.plasma()),
+        "toxin" => .Some(Theme.toxin()),
+        _ => .None,
+    }
 }
 
 fn mix_channel(a: u8, b: u8, f: u64, span: u64) -> u8 {
@@ -54,25 +175,18 @@ fn mix_channel(a: u8, b: u8, f: u64, span: u64) -> u8 {
     if v > 255 { 255 } else { v.to_u8() }
 }
 
-/// Sample the Blood ramp at `pos`/`max`: hot pink -> arterial red -> oxblood.
-pub fn ramp(pos: u64, max: u64) -> Rgb {
+/// Sample this theme's ramp at `pos`/`max`: stop 0 (hot) through stop 4 (deep).
+pub fn Theme.ramp(t: Theme, pos: u64, max: u64) -> Rgb {
     let p = if max == 0 { 0 } else if pos >= max { 255 } else { pos * 255 / max }
-    let stops: [Rgb; 5] = [
-        Rgb { r: 255, g: 94, b: 138 },
-        Rgb { r: 255, g: 42, b: 92 },
-        Rgb { r: 224, g: 18, b: 57 },
-        Rgb { r: 150, g: 12, b: 42 },
-        Rgb { r: 82, g: 7, b: 26 },
-    ]
     let at: [u64; 5] = [0, 62, 128, 194, 255]
-    if p <= at[0] { return stops[0] }
+    if p <= at[0] { return t.stops[0] }
     let i = 1u64
     while i < 5 {
         if p <= at[i] {
             let span = at[i] - at[i - 1]
             let f = p - at[i - 1]
-            let a = stops[i - 1]
-            let b = stops[i]
+            let a = t.stops[i - 1]
+            let b = t.stops[i]
             return Rgb {
                 r: mix_channel(a.r, b.r, f, span),
                 g: mix_channel(a.g, b.g, f, span),
@@ -81,32 +195,21 @@ pub fn ramp(pos: u64, max: u64) -> Rgb {
         }
         i += 1
     }
-    stops[4]
+    t.stops[4]
 }
 
 /// Row-label colour: stays in the bright upper half of the ramp so labels remain readable.
-pub fn label_rgb(index: u64, count: u64) -> Rgb {
+pub fn Theme.label(t: Theme, index: u64, count: u64) -> Rgb {
     let denom = if count > 1 { count - 1 } else { 1 }
     let clamped = if index >= denom { denom } else { index }
-    ramp(18 + clamped * 118 / denom, 255)
+    t.ramp(18 + clamped * 118 / denom, 255)
 }
 
-pub fn value_rgb() -> Rgb {
-    Rgb { r: 242, g: 233, b: 237 }
-}
-
-pub fn dim_rgb() -> Rgb {
-    Rgb { r: 123, g: 62, b: 78 }
-}
-
-pub fn bar_empty_rgb() -> Rgb {
-    Rgb { r: 74, g: 30, b: 42 }
-}
-
-pub fn bar_fill_rgb(pos: u64, max: u64) -> Rgb {
+/// Fill colour for meter cell `pos` of `max`; the bar uses the hot half of the theme ramp.
+pub fn Theme.bar_fill(t: Theme, pos: u64, max: u64) -> Rgb {
     let m = if max == 0 { 1 } else { max }
     let p = if pos >= m { m - 1 } else { pos }
-    ramp(p * 150 / m, 255)
+    t.ramp(p * 150 / m, 255)
 }
 
 pub fn xterm256(c: Rgb) -> u64 {
@@ -148,6 +251,43 @@ pub fn sgr_bold_fg(c: Rgb, truecolor: bool) -> str {
 
 pub fn sgr_reset() -> str {
     "\u{1b}[0m"
+}
+
+fn hex_digit(v: u8) -> str {
+    let digits: str = "0123456789abcdef"
+    let lo = (v & 15).to_u64()
+    let hi = (v >> 4).to_u64() & 15
+    "${digits[hi..hi + 1]}${digits[lo..lo + 1]}"
+}
+
+/// One colour as lowercase `#rrggbb`.
+pub fn rgb_hex(c: Rgb) -> str {
+    "#${hex_digit(c.r)}${hex_digit(c.g)}${hex_digit(c.b)}"
+}
+
+/// This theme's five gradient stops as space-separated `#rrggbb` values.
+pub fn Theme.palette_hex(t: Theme) -> str {
+    let out = ""
+    let i = 0u64
+    while i < 5 {
+        if i > 0 { out.push(" ") }
+        out.push(rgb_hex(t.stops[i]))
+        i += 1
+    }
+    out
+}
+
+/// Five four-cell blocks painted with the theme ramp, for theme listings and previews.
+pub fn Theme.preview(t: Theme, truecolor: bool) -> str {
+    let out = ""
+    let i = 0u64
+    while i < 5 {
+        out.push(sgr_fg(t.stops[i], truecolor))
+        out.push("████")
+        out.push(sgr_reset())
+        i += 1
+    }
+    out
 }
 
 /// One palette swatch: two cells painted with the terminal's 16-colour ANSI palette.

@@ -170,3 +170,22 @@ test "parse short hostname and basename" {
     assert basename("") == ""
     assert collapse_spaces("  a\t b\n c  ") == "a b c"
 }
+
+test "parse load average" {
+    assert parse_loadavg("0.42 0.31 0.25 2/540 12345\n") == .Some("0.42 0.31 0.25")
+    assert parse_loadavg("11.84\t9.99\t7.19 5/478 999") == .Some("11.84 9.99 7.19")
+    assert parse_loadavg("") is .None
+    assert parse_loadavg("1.0 2.0") is .None
+    assert parse_loadavg("a b c") is .None
+    assert parse_loadavg("1.2.3 4 5") is .None
+}
+
+test "parse temperature millidegrees" {
+    assert parse_temp_c("47000\n") == .Some(47)
+    assert parse_temp_c("30500") == .Some(31)
+    assert parse_temp_c("0") is .None
+    assert parse_temp_c("-5000") is .None
+    assert parse_temp_c("900000") is .None
+    assert parse_temp_c("hot") is .None
+    assert parse_temp_c("") is .None
+}

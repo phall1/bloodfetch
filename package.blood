@@ -1,7 +1,10 @@
+/// `bloodfetch`: pure, host-agnostic data model and renderer for a Blood-red system fetch.
+/// No filesystem, network, process, clock, or FFI access: build a `Fetch`, choose a `Theme`,
+/// and call `render_fetch`. Live Linux readings live in `bloodfetch.probe`; the executable
+/// lives in `cmd/bloodfetch-cli`.
 Package {
     name: "bloodfetch"
-    version: "0.1.0"
-    entry: "bloodfetch.main"
-    toolchain: "0.0.23"
-    ffi: Ffi { symbols: ["statvfs", "ioctl"] }
+    version: "0.2.0"
+    caps: []
+    test_caps: []
 }

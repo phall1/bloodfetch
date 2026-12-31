@@ -1,0 +1,5 @@
+/// The reusable core is the root `bloodfetch` package. `probe` is the Linux host adapter
+/// (filesystem probes and two libc calls); `cmd/bloodfetch-cli` is the thin executable.
+Workspace {
+    members: [".", "probe", "cmd/bloodfetch-cli"]
+}

@@ -1,0 +1,154 @@
+/// Command-line flags for bloodfetch: derived with `std.cli`, then validated against the
+/// library's logo and theme catalogs.
+namespace bloodfetch_cli
+
+pub const VERSION: str = bloodfetch.VERSION
+
+@derive(Eq, Show)
+pub struct Options {
+    pub logo: str,
+    pub no_logo: bool,
+    pub no_color: bool,
+    pub compact: bool,
+    pub json: bool,
+    pub width: Option<u64>,
+    pub theme: str,
+}
+
+pub fn Options.default() -> Options {
+    Options {
+        logo: "auto",
+        no_logo: false,
+        no_color: false,
+        compact: false,
+        json: false,
+        width: .None,
+        theme: "blood",
+    }
+}
+
+@derive(Eq, Show)
+pub enum Cli {
+    Help { message: str }
+    Version { message: str }
+    ListLogos
+    ListThemes
+    Run { opts: Options }
+    Bad { message: str }
+}
+
+/// The derived argv layout. Update here when flags change; `parse_args` maps the parsed
+/// fields into the public `Options` value and validates names against the library catalogs.
+@derive(cli.Command)
+@cli.Command(
+    name: "bloodfetch",
+    about: "the machine, in Blood red",
+    after_help: "Colour follows NO_COLOR, FORCE_COLOR, CLICOLOR, CLICOLOR_FORCE, TERM=dumb,\nand whether stdout is a terminal. Truecolor is used when COLORTERM or TERM\nadvertises it; otherwise gradients are quantised to the xterm-256 palette.\n\nExamples:\n  bloodfetch\n  bloodfetch --compact --no-logo\n  bloodfetch --theme frost --logo arch --width 72\n  bloodfetch --json | jq .memory_used_bytes"
+)
+priv struct Parsed {
+    @cli.Command(last_wins: true, value_name: "NAME", help: "logo to draw: auto (default), blood, or a distro") logo: Option<str>,
+    @cli.Command(help: "do not draw a logo") no_logo: bool,
+    @cli.Command(help: "disable ANSI colour") no_color: bool,
+    @cli.Command(help: "essentials only: no extra rows, meters, or palette") compact: bool,
+    @cli.Command(help: "print the readings as JSON and exit") json: bool,
+    @cli.Command(value_name: "COLS", help: "lay out for this width (20-500); default is the terminal") width: Option<u64>,
+    @cli.Command(last_wins: true, value_name: "NAME", help: "palette theme (default: blood)") theme: Option<str>,
+    @cli.Command(help: "list the built-in logos and exit") list_logos: bool,
+    @cli.Command(help: "list the built-in themes and exit") list_themes: bool,
+}
+
+pub fn catalog_text() -> str {
+    let out = "bloodfetch logos (--logo <id>):\n"
+    for info in bloodfetch.catalog() {
+        out.push("  ")
+        out.push(info.id)
+        let pad = if info.id.len() < 14 { 14 - info.id.len() } else { 1 }
+        for _ in 0..pad {
+            out.push(" ")
+        }
+        out.push(info.name)
+        out.push("\n")
+    }
+    out.push("\nauto picks from /etc/os-release ID and ID_LIKE; unknown distros fall back to blood.\n")
+    out
+}
+
+pub fn theme_catalog_text() -> str {
+    let out = "bloodfetch themes (--theme <id>):\n"
+    for info in bloodfetch.catalog_themes() {
+        out.push("  ")
+        out.push(info.id)
+        let pad = if info.id.len() < 10 { 10 - info.id.len() } else { 1 }
+        for _ in 0..pad {
+            out.push(" ")
+        }
+        out.push(info.name)
+        out.push(" — ")
+        out.push(info.blurb)
+        out.push("\n")
+        if bloodfetch.find_theme(info.id) is .Some(theme) {
+            out.push("            ")
+            out.push(theme.palette_hex())
+            out.push("\n")
+        }
+    }
+    out.push("\nThemes are plain data: `bloodfetch.Theme` values can be built and passed to\n`render_fetch` by any Blood program embedding the library.\n")
+    out
+}
+
+/// `args` is the argument list without the program name (as std.os.args returns it).
+pub fn parse_args(args: Vec<str>) -> Cli {
+    let parsed: Parsed = try {
+        cli.parse_versioned<Parsed>("bloodfetch", "bloodfetch ${VERSION}", args)?
+    } catch {
+        u => {
+            if u.kind is cli.UsageKind.Help { .. } {
+                return .Help { message: cli.show(move u) }
+            }
+            if u.kind is cli.UsageKind.Version {
+                return .Version { message: cli.show(move u) }
+            }
+            return .Bad { message: cli.show(move u) }
+        },
+    }
+    if parsed.list_logos { return .ListLogos }
+    if parsed.list_themes { return .ListThemes }
+    let opts = Options.default()
+    opts.no_logo = parsed.no_logo
+    opts.no_color = parsed.no_color
+    opts.compact = parsed.compact
+    opts.json = parsed.json
+    opts.width = parsed.width
+    if parsed.width is .Some(n) {
+        if n < 20 || n > 500 {
+            return .Bad { message: "bloodfetch: --width must be between 20 and 500\n" }
+        }
+    }
+    if parsed.logo is .Some(raw) {
+        let value = raw.trim().clone()
+        if value.len() == 0 {
+            return .Bad { message: "bloodfetch: --logo needs a logo name (try --list-logos)\n" }
+        }
+        if value != "auto" {
+            let canonical = bloodfetch.canonical_id(value)
+            if bloodfetch.find(canonical) is .None {
+                return .Bad { message: "bloodfetch: unknown logo '${value}' (try --list-logos)\n" }
+            }
+            opts.logo = canonical
+        } else {
+            opts.logo = "auto"
+        }
+    }
+    if parsed.theme is .Some(raw) {
+        let value = raw.trim().clone()
+        if value.len() == 0 {
+            return .Bad { message: "bloodfetch: --theme needs a theme name (try --list-themes)\n" }
+        }
+        let canonical = bloodfetch.canonical_theme_id(value)
+        if bloodfetch.find_theme(canonical) is .None {
+            return .Bad { message: "bloodfetch: unknown theme '${value}' (try --list-themes)\n" }
+        }
+        opts.theme = canonical
+    }
+    .Run { opts }
+}

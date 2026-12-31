@@ -1,8 +1,8 @@
-namespace bloodfetch
+namespace bloodfetch.probe
 
-test "collect reads live host readings" {
+test "probe reads live host readings" {
     provide { std.sys.Host, std.os.Libc, std.mem.Arena, HostSys } {
-        let f = collect_fetch()
+        let f = collect()
         assert f.user.len() > 0
         assert f.host.len() > 0
         assert f.os.len() > 0
@@ -19,14 +19,16 @@ test "collect reads live host readings" {
         assert f.swap_used_bytes <= f.swap_total_bytes
         assert f.disk_total_bytes > 0
         assert f.disk_used_bytes <= f.disk_total_bytes
+        assert f.load_average is .Some(_)
+        if f.processes is .Some(count) { assert count > 0 }
         let cols = terminal_width()
         assert cols >= 20 && cols <= 500
     }
 }
 
-test "collect fetch serialises to json" {
+test "probe fetch serialises to json" {
     provide { std.sys.Host, std.os.Libc, std.mem.Arena, HostSys } {
-        let f = collect_fetch()
+        let f = collect()
         let j = std.json.encode_pretty(f)
         assert j.contains("\"user\": \"${f.user}\"")
         assert j.contains("\"host\": \"${f.host}\"")
@@ -35,14 +37,35 @@ test "collect fetch serialises to json" {
         assert j.contains("\"battery\": ")
         assert j.contains("\"gpu\": ")
         assert j.contains("\"distro_like\": ")
+        assert j.contains("\"load_average\": ")
+        assert j.contains("\"processes\": ")
+        assert j.contains("\"temperature_c\": ")
     }
 }
 
-test "collect empty-ish fetch renders and serialises" {
-    let f = Fetch.empty()
+test "probe empty fetch renders and serialises" {
+    let f = bloodfetch.Fetch.empty()
     let j = std.json.encode_pretty(f)
     assert j.contains("\"packages\": null")
     assert j.contains("\"host_model\": null")
-    let text = render_fetch(f, RenderOpts { width: 60, color: ColorPlan.off(), compact: false, logo: .None })
+    assert j.contains("\"load_average\": null")
+    assert j.contains("\"temperature_c\": null")
+    let text = bloodfetch.render_fetch(f, bloodfetch.RenderOpts {
+        width: 60,
+        color: bloodfetch.ColorPlan.off(),
+        compact: false,
+        logo: .None,
+        theme: bloodfetch.Theme.blood(),
+    })
     assert text.contains("user@host")
+}
+
+test "probe root usage and window columns are sane" {
+    provide { std.os.Libc, std.mem.Arena, HostSys } {
+        let u = root_usage()
+        assert u.1 > 0
+        assert u.0 <= u.1
+        let cols = window_columns()
+        assert cols <= 500
+    }
 }

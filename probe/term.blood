@@ -1,0 +1,45 @@
+/// Terminal environment policy for the probe package: layout width and colour capability.
+/// Pure encoding types stay in `bloodfetch.theme`; only environment/tty reads live here.
+namespace bloodfetch.probe
+
+/// Layout width: real terminal size first, then `$COLUMNS`, clamped to 20..=500, then 80.
+pub fn terminal_width() -> u64 needs { std.sys.Env, HostSys } {
+    let cols = window_columns()
+    if cols >= 20 {
+        if cols > 500 { return 500 }
+        return cols
+    }
+    if std.sys.Env.var("COLUMNS") is .Some(raw) {
+        let n = std.num.parse_u64(raw.trim()) catch { std.Malformed { .. } | std.Overflow { .. } => 0 }
+        if n >= 20 {
+            if n > 500 { return 500 }
+            return n
+        }
+    }
+    80
+}
+
+/// Decide colour from the standard environment contract: NO_COLOR, FORCE_COLOR, CLICOLOR,
+/// TERM=dumb and tty detection through std, then pick truecolor or xterm-256 output.
+pub fn color_plan(no_color: bool) -> bloodfetch.ColorPlan needs { std.sys.Env, std.sys.Stdio, std.os.Libc } {
+    if no_color { return bloodfetch.ColorPlan.off() }
+    if !std.sys.ColorMode.Auto.is_enabled(1) { return bloodfetch.ColorPlan.off() }
+    let truecolor = env_truecolor()
+    bloodfetch.ColorPlan { enabled: true, truecolor }
+}
+
+fn env_truecolor() -> bool needs { std.sys.Env } {
+    if std.sys.Env.var("COLORTERM") is .Some(v) {
+        let low = std.text.ascii_lower_str(v)
+        if low.contains("truecolor") || low.contains("24bit") { return true }
+    }
+    if std.sys.Env.var("TERM") is .Some(v) {
+        let low = std.text.ascii_lower_str(v)
+        if low.contains("direct") || low.contains("truecolor") || low.contains("kitty")
+            || low.contains("ghostty") || low.contains("wezterm") || low.contains("alacritty")
+            || low.contains("foot") || low.contains("contour") || low.contains("rio") {
+            return true
+        }
+    }
+    false
+}

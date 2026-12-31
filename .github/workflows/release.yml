@@ -48,11 +48,10 @@ jobs:
         run: |
           set -eu
           blood --version
-          blood pkg fetch
           blood check
           blood test
           blood lint
-          blood build --release --target "$TARGET" -o "$HOST_BIN"
+          blood build bloodfetch_cli.main --release --target "$TARGET" -o "$HOST_BIN"
           file "$HOST_BIN" | grep -q 'statically linked'
           chmod +x "$HOST_BIN"
           ./"$HOST_BIN" --version

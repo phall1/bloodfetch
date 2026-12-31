@@ -1,0 +1,16 @@
+namespace bloodfetch.probe
+
+test "term color plan honours no_color" {
+    provide { std.sys.Host, std.os.Libc } {
+        let off = color_plan(true)
+        assert !off.enabled
+        assert !off.truecolor
+    }
+}
+
+test "term terminal width stays in range" {
+    provide { std.sys.Host, HostSys } {
+        let cols = terminal_width()
+        assert cols >= 20 && cols <= 500
+    }
+}

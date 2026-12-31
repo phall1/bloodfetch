@@ -1,0 +1,160 @@
+namespace bloodfetch_cli
+
+fn expect_bad(parsed: Cli, needle: str) {
+    match parsed {
+        .Bad { message } => assert message.contains(needle),
+        .Help { .. } | .Version { .. } | .ListLogos | .ListThemes | .Run { .. } => assert false,
+    }
+}
+
+test "cli defaults to auto logo and blood theme with no flags" {
+    match parse_args([]) {
+        .Run { opts } => {
+            assert opts.logo == "auto"
+            assert !opts.no_logo
+            assert !opts.no_color
+            assert !opts.compact
+            assert !opts.json
+            assert opts.width is .None
+            assert opts.theme == "blood"
+        },
+        _ => assert false,
+    }
+}
+
+test "cli parses all flags" {
+    match parse_args(["--compact", "--no-color", "--no-logo", "--json", "--theme", "frost"]) {
+        .Run { opts } => {
+            assert opts.compact
+            assert opts.no_color
+            assert opts.no_logo
+            assert opts.json
+            assert opts.theme == "frost"
+        },
+        _ => assert false,
+    }
+}
+
+test "cli parses width and logo and theme forms" {
+    match parse_args(["--width", "72", "--logo", "Ubuntu", "--theme", "Ice"]) {
+        .Run { opts } => {
+            assert opts.width is .Some(72)
+            assert opts.logo == "ubuntu"
+            assert opts.theme == "frost"
+        },
+        _ => assert false,
+    }
+    match parse_args(["--width=100", "--logo=LinuxMint", "--theme=violet"]) {
+        .Run { opts } => {
+            assert opts.width is .Some(100)
+            assert opts.logo == "mint"
+            assert opts.theme == "plasma"
+        },
+        _ => assert false,
+    }
+    match parse_args(["--logo", "auto", "--theme", "default", "--compact"]) {
+        .Run { opts } => {
+            assert opts.logo == "auto"
+            assert opts.theme == "blood"
+            assert opts.compact
+            assert opts.width is .None
+        },
+        _ => assert false,
+    }
+    match parse_args(["--logo=Pop!_OS", "--width=20", "--theme=fire"]) {
+        .Run { opts } => {
+            assert opts.logo == "pop"
+            assert opts.theme == "ember"
+            assert opts.width is .Some(20)
+        },
+        _ => assert false,
+    }
+}
+
+test "cli rejects bad widths and missing values" {
+    expect_bad(parse_args(["--width", "10"]), "between 20 and 500")
+    expect_bad(parse_args(["--width=501"]), "between 20 and 500")
+    expect_bad(parse_args(["--width", "abc"]), "width")
+    expect_bad(parse_args(["--width"]), "--width")
+    expect_bad(parse_args(["--logo"]), "--logo")
+    expect_bad(parse_args(["--width="]), "width")
+    expect_bad(parse_args(["--logo="]), "needs a logo name")
+    expect_bad(parse_args(["--theme="]), "needs a theme name")
+}
+
+test "cli rejects bad logos themes and stray arguments" {
+    expect_bad(parse_args(["--logo", "plan9"]), "unknown logo")
+    expect_bad(parse_args(["--logo=plan9"]), "unknown logo")
+    expect_bad(parse_args(["--theme", "sepia"]), "unknown theme")
+    expect_bad(parse_args(["--theme=sepia"]), "unknown theme")
+    expect_bad(parse_args(["--wat"]), "--wat")
+    expect_bad(parse_args(["-x"]), "-x")
+    expect_bad(parse_args(["arch"]), "arch")
+    expect_bad(parse_args(["--json", "extra"]), "extra")
+    expect_bad(parse_args(["--list-logos", "junk"]), "junk")
+}
+
+test "cli help version and list short-circuit" {
+    match parse_args(["-h"]) {
+        .Help { message } => assert message.contains("Usage: bloodfetch"),
+        _ => assert false,
+    }
+    match parse_args(["--help", "--json"]) {
+        .Help { message } => assert message.contains("Usage: bloodfetch"),
+        _ => assert false,
+    }
+    match parse_args(["--json", "--help"]) {
+        .Help { message } => assert message.contains("Usage: bloodfetch"),
+        _ => assert false,
+    }
+    match parse_args(["-V"]) {
+        .Version { message } => assert message == "bloodfetch ${VERSION}\n",
+        _ => assert false,
+    }
+    match parse_args(["--version", "--wat"]) {
+        .Version { message } => assert message == "bloodfetch ${VERSION}\n",
+        _ => assert false,
+    }
+    assert parse_args(["--list-logos", "--json"]) is .ListLogos
+    assert parse_args(["--list-themes", "--json"]) is .ListThemes
+    assert parse_args(["--json", "--list-themes"]) is .ListThemes
+}
+
+test "cli text outputs" {
+    let help = match parse_args(["--help"]) {
+        .Help { message } => message,
+        _ => "",
+    }
+    assert help.contains("Usage: bloodfetch")
+    assert help.contains("--logo <NAME>")
+    assert help.contains("--theme <NAME>")
+    assert help.contains("--list-themes")
+    assert help.contains("--no-color")
+    assert help.contains("--json")
+    assert help.contains("--width <COLS>")
+    assert help.contains("Examples:")
+    assert help.contains("NO_COLOR")
+    assert help.ends_with("\n")
+    let version = match parse_args(["--version"]) {
+        .Version { message } => message,
+        _ => "",
+    }
+    assert version == "bloodfetch ${VERSION}\n"
+    let cat = catalog_text()
+    assert cat.starts_with("bloodfetch logos")
+    assert cat.contains("ubuntu")
+    assert cat.contains("auto picks from /etc/os-release")
+    for info in bloodfetch.catalog() {
+        assert cat.contains(info.id)
+        assert cat.contains(info.name)
+    }
+    let themes = theme_catalog_text()
+    assert themes.starts_with("bloodfetch themes")
+    assert themes.contains("frost")
+    assert themes.contains("#ff5e8a")
+    for info in bloodfetch.catalog_themes() {
+        assert themes.contains(info.id)
+        assert themes.contains(info.name)
+        assert themes.contains(info.blurb)
+    }
+}
