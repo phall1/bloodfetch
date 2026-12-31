@@ -1,0 +1,100 @@
+name: release
+
+# Manual until the first release is approved: cutting a versioned release is
+# an explicit action. Add `push: { branches: [main] }` to publish on every
+# version bump.
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: bloodfetch-binaries
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: ${{ matrix.host }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            host: linux-x86_64
+            target: x86_64-unknown-linux-musl
+          - os: ubuntu-24.04-arm
+            host: linux-arm64
+            target: aarch64-unknown-linux-musl
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install musl and clang
+        run: sudo apt-get update && sudo apt-get install -y clang musl-dev
+
+      - name: Install Blood 0.0.23
+        run: |
+          set -eu
+          curl -fsSL --proto '=https' --tlsv1.2 -o "$RUNNER_TEMP/blood-install.sh" \
+            https://github.com/anomalyco/blood/raw/v0.0.23/tools/install/install.sh
+          sh "$RUNNER_TEMP/blood-install.sh" --version 0.0.23
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+
+      - name: Check, test, and build a standalone binary
+        env:
+          TARGET: ${{ matrix.target }}
+          HOST_BIN: bloodfetch-${{ matrix.host }}
+        run: |
+          set -eu
+          blood --version
+          blood pkg fetch
+          blood check
+          blood test
+          blood lint
+          blood build --release --target "$TARGET" -o "$HOST_BIN"
+          file "$HOST_BIN" | grep -q 'statically linked'
+          chmod +x "$HOST_BIN"
+          ./"$HOST_BIN" --version
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bloodfetch-${{ matrix.host }}
+          path: bloodfetch-${{ matrix.host }}
+          if-no-files-found: error
+
+  publish:
+    name: publish
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: bloodfetch-*
+          merge-multiple: true
+          path: dist
+
+      - name: Publish release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          ver=$(awk -F'"' '/version:/ { print $2; exit }' package.blood)
+          case "$ver" in
+            ""|*[!0-9.]*) echo "package.blood version is not x.y.z: ${ver:-empty}" >&2; exit 1 ;;
+          esac
+          tag="v$ver"
+          cd dist
+          sha256sum bloodfetch-* > SHA256SUMS.txt
+          printf '%s\n' "$GITHUB_SHA" > revision
+          notes="Prebuilt binaries for bloodfetch $ver. The install script downloads one of these. Blood is not required to install or run it."
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" --clobber bloodfetch-* SHA256SUMS.txt
+            gh release upload "$tag" --clobber revision
+            gh release edit "$tag" --target "$GITHUB_SHA" --notes "$notes" || true
+          else
+            gh release create "$tag" --target "$GITHUB_SHA" --title "bloodfetch $ver" --notes "$notes" \
+              bloodfetch-* SHA256SUMS.txt revision
+          fi

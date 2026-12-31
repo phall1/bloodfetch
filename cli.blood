@@ -1,0 +1,134 @@
+/// Command-line flags for bloodfetch.
+namespace bloodfetch
+
+pub const VERSION: str = "0.1.0"
+
+@derive(Eq, Show)
+pub struct Options {
+    pub logo: str,
+    pub no_logo: bool,
+    pub no_color: bool,
+    pub compact: bool,
+    pub json: bool,
+    pub width: Option<u64>,
+}
+
+pub fn Options.default() -> Options {
+    Options { logo: "auto", no_logo: false, no_color: false, compact: false, json: false, width: .None }
+}
+
+@derive(Eq, Show)
+pub enum Cli {
+    Help
+    Version
+    ListLogos
+    Run { opts: Options }
+    Bad { message: str }
+}
+
+pub fn usage() -> str {
+    let body: str = """
+        bloodfetch — the machine, in Blood red.
+
+        Usage: bloodfetch [OPTIONS]
+
+        Options:
+          --logo <name>    logo to draw: auto (default), blood, or a distro
+          --no-logo        do not draw a logo
+          --no-color       disable ANSI colour
+          --compact        essentials only: no extra rows, meters, or palette
+          --json           print the readings as JSON and exit
+          --width <cols>   lay out for this width (20-500); default is the terminal
+          --list-logos     list the built-in logos and exit
+          -h, --help       show this help and exit
+          -V, --version    show the version and exit
+
+        Colour follows NO_COLOR, FORCE_COLOR, CLICOLOR, CLICOLOR_FORCE, TERM=dumb,
+        and whether stdout is a terminal. Truecolor is used when COLORTERM or TERM
+        advertises it; otherwise gradients are quantised to the xterm-256 palette.
+
+        Examples:
+          bloodfetch
+          bloodfetch --compact --no-logo
+          bloodfetch --logo arch --width 72
+          bloodfetch --json | jq .memory_used_bytes
+        """
+    "${body}\n"
+}
+
+pub fn version_text() -> str {
+    "bloodfetch ${VERSION}\n"
+}
+
+pub fn catalog_text() -> str {
+    let out = "bloodfetch logos (--logo <id>):\n"
+    for info in catalog() {
+        out.push("  ")
+        out.push(info.id)
+        let pad = if info.id.len() < 14 { 14 - info.id.len() } else { 1 }
+        for _ in 0..pad {
+            out.push(" ")
+        }
+        out.push(info.name)
+        out.push("\n")
+    }
+    out.push("\nauto picks from /etc/os-release ID and ID_LIKE; unknown distros fall back to blood.\n")
+    out
+}
+
+fn parse_width(value: str) -> Result<u64, str> {
+    let n = std.num.parse_u64(value.trim()) catch { std.Malformed { .. } | std.Overflow { .. } => return .Err("bloodfetch: --width needs a number between 20 and 500\n") }
+    if n < 20 || n > 500 { return .Err("bloodfetch: --width must be between 20 and 500\n") }
+    .Ok(n)
+}
+
+/// `args` is the argument list without the program name (as std.os.args returns it).
+pub fn parse_args(args: Vec<str>) -> Cli {
+    let opts = Options.default()
+    let i = 0u64
+    while i < args.len() {
+        let a = args[i]
+        if a == "-h" || a == "--help" { return .Help }
+        if a == "-V" || a == "--version" { return .Version }
+        if a == "--list-logos" { return .ListLogos }
+        if a == "--no-logo" { opts.no_logo = true }
+        else if a == "--no-color" { opts.no_color = true }
+        else if a == "--compact" { opts.compact = true }
+        else if a == "--json" { opts.json = true }
+        else if a == "--logo" || a == "--width" {
+            if i + 1 >= args.len() { return .Bad { message: "bloodfetch: $a needs a value\n" } }
+            let value = args[i + 1].clone()
+            i += 1
+            if a == "--logo" { opts.logo = value.trim().clone() }
+            else {
+                match parse_width(value) {
+                    .Ok(n) => opts.width = .Some(n),
+                    .Err(msg) => return .Bad { message: msg },
+                }
+            }
+        } else if a.starts_with("--logo=") {
+            opts.logo = a[7..a.len()].trim().clone()
+        } else if a.starts_with("--width=") {
+            match parse_width(a[8..a.len()]) {
+                .Ok(n) => opts.width = .Some(n),
+                .Err(msg) => return .Bad { message: msg },
+            }
+        } else if a.starts_with("-") {
+            return .Bad { message: "bloodfetch: unknown option $a (try --help)\n" }
+        } else {
+            return .Bad { message: "bloodfetch: unexpected argument $a (try --help)\n" }
+        }
+        i += 1
+    }
+    if opts.logo.len() == 0 {
+        return .Bad { message: "bloodfetch: --logo needs a logo name (try --list-logos)\n" }
+    }
+    if opts.logo != "auto" {
+        let canonical = canonical_id(opts.logo)
+        if find(canonical).is_none() {
+            return .Bad { message: "bloodfetch: unknown logo '${opts.logo}' (try --list-logos)\n" }
+        }
+        opts.logo = canonical
+    }
+    .Run { opts }
+}

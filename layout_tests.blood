@@ -1,0 +1,55 @@
+namespace bloodfetch
+
+test "layout display width" {
+    assert display_width("") == 0
+    assert display_width("hello") == 5
+    assert display_width("█▀▄") == 3
+    assert display_width("café") == 4
+    assert display_width("->") == 2
+}
+
+test "layout hard split" {
+    let parts = hard_split("abcdefghij", 4)
+    assert parts.len() == 3
+    assert parts[0] == "abcd"
+    assert parts[1] == "efgh"
+    assert parts[2] == "ij"
+    let one = hard_split("", 4)
+    assert one.len() == 1
+    assert one[0] == ""
+}
+
+test "layout word wrap" {
+    let lines = wrap_text("Intel Xeon CPU @ 2.20GHz (8 cores)", 20)
+    assert lines.len() == 2
+    assert lines[0] == "Intel Xeon CPU @"
+    assert lines[1] == "2.20GHz (8 cores)"
+    let long = wrap_text("abcdefghijklmnop rst", 8)
+    assert long.len() == 3
+    assert long[0] == "abcdefgh"
+    assert long[1] == "ijklmnop"
+    assert long[2] == "rst"
+    let empty = wrap_text("", 10)
+    assert empty.len() == 1
+    assert empty[0] == ""
+    let narrow = wrap_text("one two three", 5)
+    assert narrow.len() == 3
+    assert narrow[0] == "one"
+    assert narrow[1] == "two"
+    assert narrow[2] == "three"
+    let split = wrap_text("abcd e", 2)
+    assert split.len() == 3
+    assert split[0] == "ab"
+    assert split[1] == "cd"
+    assert split[2] == "e"
+}
+
+test "layout pad and spaces" {
+    assert pad_left("7%", 4) == "  7%"
+    assert pad_left("100%", 4) == "100%"
+    assert pad_left("abcd", 2) == "abcd"
+    assert spaces(3) == "   "
+    assert spaces(0) == ""
+    let lines: Vec<str> = ["abc", "abcdef", ""]
+    assert max_line_width(lines) == 6
+}

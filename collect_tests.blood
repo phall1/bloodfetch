@@ -1,0 +1,48 @@
+namespace bloodfetch
+
+test "collect reads live host readings" {
+    provide { std.sys.Host, std.os.Libc, std.mem.Arena, HostSys } {
+        let f = collect_fetch()
+        assert f.user.len() > 0
+        assert f.host.len() > 0
+        assert f.os.len() > 0
+        assert f.distro.len() > 0
+        assert f.arch.len() > 0
+        assert f.kernel.len() > 0
+        assert f.uptime.len() > 0
+        assert f.shell.len() > 0
+        assert f.terminal.len() > 0
+        assert f.cpu.len() > 0
+        assert f.cpu_cores > 0
+        assert f.memory_total_bytes > 0
+        assert f.memory_used_bytes <= f.memory_total_bytes
+        assert f.swap_used_bytes <= f.swap_total_bytes
+        assert f.disk_total_bytes > 0
+        assert f.disk_used_bytes <= f.disk_total_bytes
+        let cols = terminal_width()
+        assert cols >= 20 && cols <= 500
+    }
+}
+
+test "collect fetch serialises to json" {
+    provide { std.sys.Host, std.os.Libc, std.mem.Arena, HostSys } {
+        let f = collect_fetch()
+        let j = std.json.encode_pretty(f)
+        assert j.contains("\"user\": \"${f.user}\"")
+        assert j.contains("\"host\": \"${f.host}\"")
+        assert j.contains("\"memory_total_bytes\": ${f.memory_total_bytes}")
+        assert j.contains("\"ip_addresses\": [")
+        assert j.contains("\"battery\": ")
+        assert j.contains("\"gpu\": ")
+        assert j.contains("\"distro_like\": ")
+    }
+}
+
+test "collect empty-ish fetch renders and serialises" {
+    let f = Fetch.empty()
+    let j = std.json.encode_pretty(f)
+    assert j.contains("\"packages\": null")
+    assert j.contains("\"host_model\": null")
+    let text = render_fetch(f, RenderOpts { width: 60, color: ColorPlan.off(), compact: false, logo: .None })
+    assert text.contains("user@host")
+}

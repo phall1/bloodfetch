@@ -1,0 +1,397 @@
+/// Logo art and the distro-to-logo mapping. Art is fixed, single-width block glyphs so
+/// layout widths are exact; every logo gets the Blood ramp from the renderer.
+namespace bloodfetch
+
+pub struct Logo {
+    pub id: str,
+    pub name: str,
+    pub lines: Vec<str>,
+}
+
+@derive(Eq, Show)
+pub struct LogoInfo {
+    pub id: str,
+    pub name: str,
+}
+
+fn art_lines(raw: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in raw.split("\n") {
+        out.push(line.trim_end().clone())
+    }
+    while out.len() > 0 && out[out.len() - 1].trim().len() == 0 {
+        let _ = try { out.pop()? } catch { NotFound {} => break }
+    }
+    out
+}
+
+/// Canonical logo id for an `os-release` ID or a `--logo` argument.
+pub fn canonical_id(raw: str) -> str {
+    let id = std.text.ascii_lower_str(raw.trim())
+    if id.len() == 0 { return "" }
+    if id.starts_with("opensuse") || id == "suse" || id == "sles" || id == "sled" { return "opensuse" }
+    if id == "linuxmint" || id == "lmde" { return "mint" }
+    if id == "almalinux" { return "alma" }
+    if id == "rockylinux" { return "rocky" }
+    if id == "endeavour" { return "endeavouros" }
+    if id == "pop-os" || id == "pop_os" || id == "pop!_os" { return "pop" }
+    id
+}
+
+/// The manual logos in display order: the branded default first, then distros alphabetically.
+pub fn catalog() -> Vec<LogoInfo> {
+    let out: Vec<LogoInfo> = []
+    out.push(LogoInfo { id: "blood", name: "Blood (branded drop + wordmark)" })
+    out.push(LogoInfo { id: "alma", name: "AlmaLinux" })
+    out.push(LogoInfo { id: "alpine", name: "Alpine Linux" })
+    out.push(LogoInfo { id: "arch", name: "Arch Linux" })
+    out.push(LogoInfo { id: "centos", name: "CentOS" })
+    out.push(LogoInfo { id: "debian", name: "Debian" })
+    out.push(LogoInfo { id: "elementary", name: "elementary OS" })
+    out.push(LogoInfo { id: "endeavouros", name: "EndeavourOS" })
+    out.push(LogoInfo { id: "fedora", name: "Fedora" })
+    out.push(LogoInfo { id: "gentoo", name: "Gentoo" })
+    out.push(LogoInfo { id: "kali", name: "Kali Linux" })
+    out.push(LogoInfo { id: "manjaro", name: "Manjaro" })
+    out.push(LogoInfo { id: "mint", name: "Linux Mint" })
+    out.push(LogoInfo { id: "nixos", name: "NixOS" })
+    out.push(LogoInfo { id: "opensuse", name: "openSUSE" })
+    out.push(LogoInfo { id: "pop", name: "Pop!_OS" })
+    out.push(LogoInfo { id: "rocky", name: "Rocky Linux" })
+    out.push(LogoInfo { id: "ubuntu", name: "Ubuntu" })
+    out.push(LogoInfo { id: "void", name: "Void Linux" })
+    out.push(LogoInfo { id: "zorin", name: "Zorin OS" })
+    out
+}
+
+/// Pick the logo shown for `--logo auto`: exact distro, then ID_LIKE tokens, then Blood.
+pub fn resolve_for_distro(distro: str, id_like: str) -> str {
+    let direct = canonical_id(distro)
+    if direct.len() > 0 && find(direct).is_some() { return direct }
+    for token in id_like.split(" ") {
+        let cand = canonical_id(token)
+        if cand.len() > 0 && find(cand).is_some() { return cand }
+    }
+    "blood"
+}
+
+/// Look up a logo by id or alias.
+pub fn find(raw: str) -> Option<Logo> {
+    let id = canonical_id(raw)
+    if id == "blood" { return .Some(Logo { id: "blood", name: "Blood", lines: art_lines(ART_BLOOD) }) }
+    if id == "alma" { return .Some(Logo { id: "alma", name: "AlmaLinux", lines: art_lines(ART_ALMA) }) }
+    if id == "alpine" { return .Some(Logo { id: "alpine", name: "Alpine Linux", lines: art_lines(ART_ALPINE) }) }
+    if id == "arch" { return .Some(Logo { id: "arch", name: "Arch Linux", lines: art_lines(ART_ARCH) }) }
+    if id == "centos" { return .Some(Logo { id: "centos", name: "CentOS", lines: art_lines(ART_CENTOS) }) }
+    if id == "debian" { return .Some(Logo { id: "debian", name: "Debian", lines: art_lines(ART_DEBIAN) }) }
+    if id == "elementary" { return .Some(Logo { id: "elementary", name: "elementary OS", lines: art_lines(ART_ELEMENTARY) }) }
+    if id == "endeavouros" { return .Some(Logo { id: "endeavouros", name: "EndeavourOS", lines: art_lines(ART_ENDEAVOUROS) }) }
+    if id == "fedora" { return .Some(Logo { id: "fedora", name: "Fedora", lines: art_lines(ART_FEDORA) }) }
+    if id == "gentoo" { return .Some(Logo { id: "gentoo", name: "Gentoo", lines: art_lines(ART_GENTOO) }) }
+    if id == "kali" { return .Some(Logo { id: "kali", name: "Kali Linux", lines: art_lines(ART_KALI) }) }
+    if id == "manjaro" { return .Some(Logo { id: "manjaro", name: "Manjaro", lines: art_lines(ART_MANJARO) }) }
+    if id == "mint" { return .Some(Logo { id: "mint", name: "Linux Mint", lines: art_lines(ART_MINT) }) }
+    if id == "nixos" { return .Some(Logo { id: "nixos", name: "NixOS", lines: art_lines(ART_NIXOS) }) }
+    if id == "opensuse" { return .Some(Logo { id: "opensuse", name: "openSUSE", lines: art_lines(ART_OPENSUSE) }) }
+    if id == "pop" { return .Some(Logo { id: "pop", name: "Pop!_OS", lines: art_lines(ART_POP) }) }
+    if id == "rocky" { return .Some(Logo { id: "rocky", name: "Rocky Linux", lines: art_lines(ART_ROCKY) }) }
+    if id == "ubuntu" { return .Some(Logo { id: "ubuntu", name: "Ubuntu", lines: art_lines(ART_UBUNTU) }) }
+    if id == "void" { return .Some(Logo { id: "void", name: "Void Linux", lines: art_lines(ART_VOID) }) }
+    if id == "zorin" { return .Some(Logo { id: "zorin", name: "Zorin OS", lines: art_lines(ART_ZORIN) }) }
+    .None
+}
+
+priv const ART_BLOOD: str = """
+                ▄█▄               
+              ▄█████▄             
+           ▄▄█████████▄▄          
+         ▄████████████████▄       
+       ▄█████████████████████▄    
+      ▄████████████████████████▄  
+      ██████████████████████████  
+     ▄██████████████████████████▄ 
+      ██████████████████████████  
+      ██████████████████████████  
+       ████████████████████████   
+        ▀████████████████████▀    
+          ▀████████████████▀      
+    
+    ██▄▄▄  ██  ▄████▄  ▄████▄  ▄▄████
+    ██  ██ ██ ██    ██ ██  ██  ██  ██
+    ██  ██ ██ ██    ██ ██  ██  ██  ██
+    ██  ██ ██ ██    ██ ██  ██  ██  ██
+    █████▀ ██  ▀████▀  ▀████▀  ▀█████
+    """
+
+priv const ART_UBUNTU: str = """
+             ▄▄▄▄
+         ▄██ ████ ██▄
+       ████▀ ▀▀▀▀ ▀████
+     ▄███▀          ▀███▄
+    ▄███              ███▄
+    ███                ███
+    ███                ███
+    ▀█▄▄              ▄▄█▀
+     ████            ████
+     ▀▀▀▀▄▄        ▄▄▀▀▀▀
+        ▀████████████▀
+          ▀▀▀▀▀▀▀▀▀▀
+    """
+
+priv const ART_DEBIAN: str = """
+         ▄▄█████▄▄▄
+      ▄███▀▀▀▀▀▀▀███▄
+     ███▀  ▄▄▄▄▄   ▀██▄
+    ███  ▄███▀▀███▄  ██▄
+    ██   ██  ▄▄ ▀██▄  ██
+    ██▄  ██▄▄██  ███  ██
+    ▀██▄ ▀▀███▀  ██▀  ██
+     ▀██▄▄    ▄▄██▀  ███
+       ▀████████▀   ███
+                 ▄███▀
+           ▄▄▄█████▀
+    """
+
+priv const ART_ARCH: str = """
+               ████████
+              ██████████
+             █████  █████
+           ▄████▀    ▀████▄
+          ▄████▀      ▀████▄
+         ▄████▄▄▄▄▄▄▄▄▄▄████▄
+        ▄████████████████████▄
+       █████▀▀▀▀▀▀▀▀▀▀▀▀▀▀█████
+      █████                █████
+    ▄█████                  █████▄
+    ▀▀▀▀▀                    ▀▀▀▀▀
+    """
+
+priv const ART_FEDORA: str = """
+             ▄▄▄▄
+        ▄▄██████████▄▄
+      ▄█████▀▀▀▀▀██████▄
+     ▄█████  ███▄▄██████▄
+    ▄█████▀  ▀▀▀▀▀███████▄
+    ███████  █████████████
+    ███████  █████████████
+    ███████  █████████████
+     ████████████████████
+      ██████████████████
+       ▀██████████████▀
+          ▀▀▀████▀▀▀
+    """
+
+priv const ART_NIXOS: str = """
+           ▄▄▄███▄▄▄
+       ▄▄▄ ▀███████▀ ▄▄▄
+     ▄▄███   ▀███▀   ███▄▄
+     █████▄▄  ███  ▄▄█████
+    █████████▄███▄█████████
+          ▀▀███████▀▀
+    ▄▄▄▄▄▄███████████▄▄▄▄▄▄
+    ▀███████▀ ███ ▀███████▀
+     █████    ███    █████
+       ███  ▄█████▄  ███
+           █████████
+              ███
+    """
+
+priv const ART_MINT: str = """
+        ▄▄▄▄▄
+     ▀▀██████████▄▄
+    ███▄▀███████████▄
+    █████▄▀███████████▄
+    ██████▄▄▀██████████▄
+    ▀████████▄▀█████████
+     ██████████▄▀████████
+      ███████████▄ ██████
+       ▀███████████▄▀████
+    ▄▄▄  ▀███████████▄▀▀▀
+    ███     ▀▀▀▀█████▀▀▀
+    ███
+    """
+
+priv const ART_MANJARO: str = """
+           ▄▄▄▄▄▄▄
+           ███████
+           ███████
+    ▄▄▄▄▄  ███████
+    █████  ███████   ▄▄▄▄▄
+    █████  ███████   █████
+    █████  ███████   █████
+    █████  ███  ██   █████
+    █████  ██    █   █████
+    █████  █         █████
+    █████            █████
+    """
+
+priv const ART_OPENSUSE: str = """
+        ▄▄              ▄█████▄
+     ▄██████            ██   ██▀
+    ▄██▀  ██▄▄          ██████
+    ▀██▄▄█████          ▄████▀
+     ▀█████████▄▄▄▄ ▄▄▄█████▀
+        ▀▀ ▀██████████████▀
+              ██▀█████▀██
+             ▄██       ██▄
+    """
+
+priv const ART_ALPINE: str = """
+                        ▄
+                      █████
+                    ▄▀█████▀
+                   ▄█▄▀▀█▀▀
+                 ▄█████▄
+                ████████▄
+          █   ▄███████████▄
+        ▄███▄██████████████▄
+       ██████████████████████▄
+     ▄████████████████████████▄
+    ████████████████████████████▄
+    """
+
+priv const ART_GENTOO: str = """
+        ▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+     ▄██████████████████▄
+    ▄████████████████████▄
+    ████████▀▀▀▀▀█████████
+    ███████  ███▄▄████████
+    ███████  ██▀▀▀████████
+    ███████  ███  ████████
+    ███████▄ ▀▀▀ ▄████████
+    ██████████████████████
+    ▀████████████████████▀
+     ▀██████████████████▀
+        ▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+    """
+
+priv const ART_VOID: str = """
+             ▄▄▄▄▄▄
+         ▄█████▀▀
+       ▄████▀▀
+      ████▀          ▀▄
+     ████              █
+     ███
+    ▀███                   ▀
+     ███▄
+     ▀███▄               ▄▀
+      ▀████▄          ▄▄█▀
+        ▀██████████████▀
+          ▀▀▀██████▀▀▀
+    """
+
+priv const ART_KALI: str = """
+    ▄███▄         ▄▄▄
+    █████       ▄█████▄
+    █████    ▄██████████▄
+    █████ ▄▄██████▀  ▀█▀
+    ███████████▀▀
+    █████████▀
+    ████████▄
+    ███████████▄
+    █████ ▀██████▄
+    █████   ▀██████▄▄
+    █████     ▀▀██████▄
+    █████        ▀█████
+    """
+
+priv const ART_POP: str = """
+         ▄███████▀   ▄▄
+      ▄██████▀▀▀▀   ████
+     ▄████▀         ▀███▄
+    ▄███▀            ▀███▄
+    ████              ████
+    ████              ████
+    ████              ████
+    ▀███▄            ▄███▀
+     ▀████▄▄      ▄▄████▀
+       ▀██████████████▀
+         ▀▀████████▀▀
+    """
+
+priv const ART_ENDEAVOUROS: str = """
+    ▄▄                    ▄▄
+    ███▄▄              ▄▄███
+    ▀▀█████▄▄      ▄▄█████▀▀
+       ▀▀█████▄▄▄▄█████▀▀
+       █▄▄ ▀▀██████▀▀ ▄▄█
+       ████▄  ▀▀▀▀  ▄████
+        ▀▀███▄▄  ▄▄███▀▀
+          ▄▀████████▀▄
+          ██▄▀▀██▀▀▄██
+          ▀██▄    ▄██▀
+            ▀██▄▄██▀
+             ▀████▀
+    """
+
+priv const ART_ROCKY: str = """
+                          ██
+              ▄        ▄▄▄██▄▄▄
+             ▄█▄       ▀▀▀██▀▀▀
+             ███▄         ██
+            ▀▀██▀▀
+         ▄ ▄██▄▄██▄▄   █
+        ▄▀▄█████████▄ ███▄
+       ██ █████████████████▄
+     ▄██ ███████████████████▄
+    ▄██ ██████████████████████▄
+    """
+
+priv const ART_ALMA: str = """
+             ▄▄▄▄
+        ▄▄██████████▄▄
+      ▄████████████████▄
+     ▄██████▀ ▄ ▀███████▄
+    ▄██████▀ ▄█▄ ▀███████▄
+    ██████▀ ▄███▄ ▀███████
+    ██████  ▄▄▄▄▄  ███████
+    ██████  █████  ███████
+     ████████████████████
+      ██████████████████
+       ▀██████████████▀
+          ▀▀▀████▀▀▀
+    """
+
+priv const ART_CENTOS: str = """
+           ▄▄▄████▄▄▄
+        ▄██▀▀      ▀▀▀
+      ▄█▀      ▄▄
+     ██       ████       ▄▄
+    ██        ████        ██
+    ██   ▄▄▄▄▄████▄▄▄▄▄   ██
+    ██  ▀██████████████▀  ██
+    ██        ████        ██
+    ▀█▄       ████       ▄█▀
+     ▀█▄      ▀██▀
+       ▀█▄▄
+         ▀▀██▄▄▄▄▄▄██▀
+    """
+
+priv const ART_ELEMENTARY: str = """
+         ▄██████████▄
+       ████████████████
+     ▄██████████████████▄
+    ▄██████▀ ▄▄▄ ▀███████▄
+    ██████  █████  ███████
+    ██████  ▄▄▄▄▄▄▄███████
+    ██████▄ ▀███▀▀████████
+     ███████▄▄▄▄▄████████
+      ▀████████████████▀
+       ▀▀████████████▀▀
+          ▀▀▀▀▀▀▀▀▀▀
+    """
+
+priv const ART_ZORIN: str = """
+         ▄████████████▄
+        ▄██▀▀▀▀▀▀▀▀▀▀██▄
+       ███            ███
+      ███   ▄▄▄▄▄▄▄    ███
+     ███        ▄█▀     ███
+    ▀██▄      ▄█▀       ▄██▀
+     ▀██▄   ▄██▄▄▄▄    ▄██▀
+      ▀██▄            ▄██▀
+       ▀██▄          ▄██▀
+         ██████████████
+          ▀▀▀▀▀▀▀▀▀▀▀▀
+    """
+

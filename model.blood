@@ -1,0 +1,69 @@
+/// The forgiving data model: every probe lands here, missing readings are None or zero.
+namespace bloodfetch
+
+@derive(Eq, Show, std.Json)
+pub struct Battery {
+    pub percent: u64,
+    pub status: str,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Fetch {
+    pub user: str,
+    pub host: str,
+    pub host_model: Option<str>,
+    pub os: str,
+    pub distro: str,
+    pub distro_like: str,
+    pub arch: str,
+    pub kernel: str,
+    pub uptime_seconds: u64,
+    pub uptime: str,
+    pub packages: Option<u64>,
+    pub package_manager: Option<str>,
+    pub shell: str,
+    pub terminal: str,
+    pub desktop: Option<str>,
+    pub cpu: str,
+    pub cpu_cores: u64,
+    pub gpu: Option<str>,
+    pub memory_used_bytes: u64,
+    pub memory_total_bytes: u64,
+    pub swap_used_bytes: u64,
+    pub swap_total_bytes: u64,
+    pub disk_used_bytes: u64,
+    pub disk_total_bytes: u64,
+    pub ip_addresses: Vec<str>,
+    pub battery: Option<Battery>,
+}
+
+pub fn Fetch.empty() -> Fetch {
+    Fetch {
+        user: "user",
+        host: "host",
+        host_model: .None,
+        os: "Linux",
+        distro: "linux",
+        distro_like: "",
+        arch: "",
+        kernel: "",
+        uptime_seconds: 0,
+        uptime: "0s",
+        packages: .None,
+        package_manager: .None,
+        shell: "sh",
+        terminal: "",
+        desktop: .None,
+        cpu: "",
+        cpu_cores: 0,
+        gpu: .None,
+        memory_used_bytes: 0,
+        memory_total_bytes: 0,
+        swap_used_bytes: 0,
+        swap_total_bytes: 0,
+        disk_used_bytes: 0,
+        disk_total_bytes: 0,
+        ip_addresses: [],
+        battery: .None,
+    }
+}

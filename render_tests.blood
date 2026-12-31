@@ -1,0 +1,213 @@
+namespace bloodfetch
+
+fn strip_ansi(s: str) -> str {
+    let out = ""
+    let i = 0u64
+    while i < s.len() {
+        if s.byte(i) == 27 && i + 1 < s.len() && s.byte(i + 1) == '[' {
+            i += 2
+            while i < s.len() && s.byte(i) != 'm' { i += 1 }
+            if i < s.len() { i += 1 }
+        } else {
+            let end = std.text.next_grapheme(s, i)
+            out.push(s[i..end])
+            i = end
+        }
+    }
+    out
+}
+
+fn max_plain_width(text: str) -> u64 {
+    let best = 0u64
+    for line in text.split("\n") {
+        let w = display_width(strip_ansi(line))
+        if w > best { best = w }
+    }
+    best
+}
+
+fn sample() -> Fetch {
+    Fetch {
+        user: "phall",
+        host: "gcp-dev",
+        host_model: .Some("Google Compute Engine"),
+        os: "Ubuntu 26.04.1 LTS x86_64",
+        distro: "ubuntu",
+        distro_like: "debian",
+        arch: "x86_64",
+        kernel: "7.0.0-1022-gcp",
+        uptime_seconds: 3661,
+        uptime: "1h 1m",
+        packages: .Some(1169),
+        package_manager: .Some("dpkg"),
+        shell: "zsh 5.9",
+        terminal: "phux 0.192.4",
+        desktop: .Some("GNOME (Wayland)"),
+        cpu: "Intel Xeon Platinum 8581C (32 cores) @ 2.10GHz",
+        cpu_cores: 32,
+        gpu: .Some("NVIDIA GeForce RTX 4090"),
+        memory_used_bytes: 17_179_869_184,
+        memory_total_bytes: 34_359_738_368,
+        swap_used_bytes: 1_073_741_824,
+        swap_total_bytes: 4_294_967_296,
+        disk_used_bytes: 107_374_182_400,
+        disk_total_bytes: 214_748_364_800,
+        ip_addresses: ["10.0.0.2", "fd7a:115c:a1e0::8e31:5553"],
+        battery: .Some(Battery { percent: 83, status: "Charging" }),
+    }
+}
+
+fn opts(w: u64, color: ColorPlan, compact: bool, logo: Option<Logo>) -> RenderOpts {
+    RenderOpts { width: w, color, compact, logo: logo.clone() }
+}
+
+test "render plain includes all rows" {
+    let text = render_fetch(sample(), opts(80, ColorPlan.off(), false, .None))
+    assert text.contains("phall@gcp-dev")
+    assert text.contains("Ubuntu 26.04.1 LTS x86_64")
+    assert text.contains("Google Compute Engine")
+    assert text.contains("1169 (dpkg)")
+    assert text.contains("GNOME (Wayland)")
+    assert text.contains("NVIDIA GeForce RTX 4090")
+    assert text.contains("Battery:")
+    assert text.contains("Charging")
+    assert text.contains("Swap:")
+    assert text.contains("Local IP:")
+    assert text.contains("10.0.0.2, fd7a:115c:a1e0::8e31:5553")
+    assert text.contains("█")
+    assert text.contains("░")
+    assert !text.contains("\u{1b}[")
+    assert text.ends_with("\n")
+    assert max_plain_width(text) <= 80
+}
+
+test "render compact drops extras and meters" {
+    let text = render_fetch(sample(), opts(60, ColorPlan.off(), true, .None))
+    assert text.contains("Memory:")
+    assert text.contains("16.0 GiB / 32.0 GiB")
+    assert text.contains("Disk /:")
+    assert text.contains("100.0 GiB / 200.0 GiB")
+    assert !text.contains("Local IP")
+    assert !text.contains("GNOME")
+    assert !text.contains("NVIDIA")
+    assert !text.contains("Battery")
+    assert !text.contains("Swap")
+    assert !text.contains("█")
+    assert !text.contains("░")
+    assert max_plain_width(text) <= 60
+}
+
+test "render truecolor uses gradient and palette" {
+    let color = ColorPlan { enabled: true, truecolor: true }
+    let text = render_fetch(sample(), opts(80, color, false, .None))
+    assert text.contains("\u{1b}[38;2;")
+    assert text.contains("\u{1b}[38;2;255;94;138m")
+    assert text.contains("\u{1b}[40m  \u{1b}[0m")
+    assert text.contains("\u{1b}[107m  \u{1b}[0m")
+    assert !text.contains("38;5;")
+    let plain = strip_ansi(text)
+    assert plain.contains("phall@gcp-dev")
+    assert plain.contains("Battery:")
+    assert max_plain_width(text) <= 80
+}
+
+test "render 256-color fallback has no truecolor sequences" {
+    let color = ColorPlan { enabled: true, truecolor: false }
+    let text = render_fetch(sample(), opts(80, color, false, .None))
+    assert text.contains("\u{1b}[38;5;")
+    assert !text.contains("38;2;")
+    assert max_plain_width(text) <= 80
+}
+
+test "render compact colour skips palette but keeps style" {
+    let color = ColorPlan { enabled: true, truecolor: true }
+    let text = render_fetch(sample(), opts(70, color, true, .None))
+    assert text.contains("\u{1b}[")
+    assert !text.contains("\u{1b}[40m  ")
+    assert text.contains("\u{1b}[1;38;2;")
+    assert max_plain_width(text) <= 70
+}
+
+test "render side-by-side with logo at 80 columns" {
+    let color = ColorPlan { enabled: true, truecolor: true }
+    let logo = resolve_logo(sample(), "auto", false)
+    let text = render_fetch(sample(), opts(80, color, false, logo))
+    let lines = text.split("\n")
+    assert lines.len() > 10
+    assert strip_ansi(lines[0]).contains("phall@gcp-dev")
+    let first = strip_ansi(lines[0])
+    assert first.contains("▄") || first.contains("█")
+    let joined = false
+    for line in lines {
+        let p = strip_ansi(line)
+        if p.contains("OS:") && (p.contains("▄") || p.contains("█")) { joined = true }
+    }
+    assert joined
+    assert max_plain_width(text) <= 80
+}
+
+test "render stacks when narrow" {
+    let logo = find("ubuntu")
+    let text = render_fetch(sample(), opts(40, ColorPlan.off(), false, logo))
+    let lines = text.split("\n")
+    assert !lines[0].contains("phall@gcp-dev")
+    assert lines[0].contains("▄") || lines[0].contains("█")
+    assert text.contains("phall@gcp-dev")
+    assert max_plain_width(text) <= 40
+}
+
+test "render stays inside every width with every layout" {
+    let color = ColorPlan { enabled: true, truecolor: true }
+    let ids: Vec<str> = ["blood", "ubuntu", "opensuse", "kali", "mint"]
+    let widths: Vec<u64> = [20, 28, 40, 64, 80, 120]
+    for w in widths {
+        for compact in [true, false] {
+            let bare = render_fetch(sample(), opts(w, color, compact, .None))
+            assert max_plain_width(bare) <= w
+            for id in ids {
+                let text = render_fetch(sample(), opts(w, color, compact, find(id)))
+                assert max_plain_width(text) <= w
+            }
+        }
+    }
+}
+
+test "render wraps a long host and long values without overflow" {
+    let f = sample()
+    f.user = "averyveryverylongusername"
+    f.host = "host-with-a-very-long-name.example.com"
+    f.os = "Some Extremely Long Distribution Name 99.99 LTS x86_64"
+    f.ip_addresses = ["10.0.0.2", "192.168.100.200", "172.16.0.1", "fd7a:115c:a1e0::8e31:5553"]
+    let color = ColorPlan { enabled: true, truecolor: true }
+    for w in [20u64, 30, 44, 66] {
+        let text = render_fetch(f, opts(w, color, false, find("blood")))
+        assert max_plain_width(text) <= w
+        let plain = strip_ansi(text)
+        assert plain.contains("avery")
+        assert plain.contains("example")
+    }
+}
+
+test "render empty fetch degrades gracefully" {
+    let f = Fetch.empty()
+    let text = render_fetch(f, opts(60, ColorPlan.off(), false, .None))
+    assert text.contains("user@host")
+    assert text.contains("Linux")
+    assert !text.contains("Memory:")
+    assert !text.contains("Local IP")
+    assert max_plain_width(text) <= 60
+}
+
+test "render rows order and labels" {
+    let rows = build_rows(sample(), false)
+    assert rows.len() == 15
+    assert rows[0].label == "OS"
+    assert rows[0].value == "Ubuntu 26.04.1 LTS x86_64"
+    assert rows[1].label == "Host"
+    assert rows[rows.len() - 1].label == "Battery"
+    let compact = build_rows(sample(), true)
+    assert compact.len() == 10
+    for row in compact {
+        assert row.percent is .None
+    }
+}

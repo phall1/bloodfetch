@@ -1,0 +1,66 @@
+namespace bloodfetch
+
+test "logo catalog is complete and every entry resolves" {
+    let all = catalog()
+    assert all.len() == 20
+    assert all[0].id == "blood"
+    for info in all {
+        if find(info.id) is .Some(logo) {
+            assert logo.lines.len() >= 5
+            assert max_line_width(logo.lines) <= 34
+            let ink = 0u64
+            for line in logo.lines {
+                if line.trim().len() > 0 { ink += 1 }
+                assert line.trim_end() == line
+            }
+            assert ink >= 5
+        } else {
+            assert false
+        }
+    }
+}
+
+test "logo aliases canonicalise" {
+    assert canonical_id("  Ubuntu ") == "ubuntu"
+    assert canonical_id("LinuxMint") == "mint"
+    assert canonical_id("lmde") == "mint"
+    assert canonical_id("openSUSE-Tumbleweed") == "opensuse"
+    assert canonical_id("suse") == "opensuse"
+    assert canonical_id("AlmaLinux") == "alma"
+    assert canonical_id("RockyLinux") == "rocky"
+    assert canonical_id("Pop!_OS") == "pop"
+    assert canonical_id("pop-os") == "pop"
+    assert canonical_id("endeavour") == "endeavouros"
+    assert canonical_id("") == ""
+}
+
+test "logo auto resolution order" {
+    assert resolve_for_distro("ubuntu", "debian") == "ubuntu"
+    assert resolve_for_distro("linuxmint", "ubuntu debian") == "mint"
+    assert resolve_for_distro("unknown", "debian ubuntu") == "debian"
+    assert resolve_for_distro("nixos", "") == "nixos"
+    assert resolve_for_distro("weird-distro", "") == "blood"
+    assert resolve_for_distro("arch", "arch") == "arch"
+}
+
+test "logo lookup returns none for unknown" {
+    assert find("not-a-logo") is .None
+    assert find("") is .None
+    assert find("ubuntu") is .Some(_)
+    assert find("pop!_os") is .Some(_)
+}
+
+test "logo resolve honours no-logo flag" {
+    let f = Fetch.empty()
+    assert resolve_logo(f, "auto", true) is .None
+    if resolve_logo(f, "auto", false) is .Some(logo) {
+        assert logo.id == "blood"
+    } else {
+        assert false
+    }
+    if resolve_logo(f, "arch", false) is .Some(logo) {
+        assert logo.id == "arch"
+    } else {
+        assert false
+    }
+}

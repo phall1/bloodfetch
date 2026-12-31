@@ -1,0 +1,604 @@
+/// Pure parsers and formatters for the machine readings bloodfetch displays.
+/// No file, process, or environment access lives here, so every rule is testable on its own.
+namespace bloodfetch
+
+pub fn collapse_spaces(s: str) -> str {
+    let flat = s.replace("\t", " ").replace("\r", " ").replace("\n", " ")
+    let out = ""
+    for part in flat.split(" ") {
+        let tok = part.trim()
+        if tok.len() > 0 {
+            if out.len() > 0 { out.push(" ") }
+            out.push(tok)
+        }
+    }
+    out
+}
+
+pub fn parse_u64_or(s: str, fallback: u64) -> u64 {
+    std.num.parse_u64(s.trim()) catch { std.Malformed { .. } | std.Overflow { .. } => fallback }
+}
+
+/// Hostnames are shown up to the first dot so an FQDN does not swallow the header.
+pub fn short_hostname(raw: str) -> str {
+    let t = raw.trim()
+    let dot = t.find(".") catch { NotFound {} => return t.clone() }
+    if dot > 0 { t[0..dot].clone() } else { t.clone() }
+}
+
+pub fn basename(path: str) -> str {
+    let trimmed = path.trim()
+    if trimmed.len() == 0 { return "" }
+    let end = trimmed.len()
+    while end > 0 && trimmed.byte(end - 1) == '/' { end -= 1 }
+    if end == 0 { return "/" }
+    let cut = end
+    let i = end
+    while i > 0 {
+        if trimmed.byte(i - 1) == '/' { cut = i; break }
+        i -= 1
+    }
+    trimmed[cut..end].clone()
+}
+
+/// `s` as fixed-point thousandths (`"2.5"` -> 2500). Garbage and negatives are 0.
+pub fn parse_milli(s: str) -> u64 {
+    let t = s.trim()
+    if t.len() == 0 || t.starts_with("-") { return 0 }
+    let parts = t.split(".")
+    if parts.len() == 0 { return 0 }
+    let whole = parse_u64_or(parts[0], 0)
+    let frac = 0u64
+    let digits = 0u64
+    if parts.len() > 1 {
+        let src = parts[1]
+        let i = 0u64
+        while i < src.len() && digits < 3 {
+            let b = src.byte(i)
+            if b < '0' || b > '9' { break }
+            frac = frac * 10 + (b - '0').to_u64()
+            digits += 1
+            i += 1
+        }
+    }
+    while digits < 3 {
+        frac = frac * 10
+        digits += 1
+    }
+    std.u64.saturating_add(std.u64.saturating_mul(whole, 1000), frac)
+}
+
+@derive(Eq, Show)
+pub struct OsInfo {
+    pub id: str
+    pub name: str
+    pub pretty: str
+    pub version_id: str
+    pub id_like: str,
+}
+
+pub fn OsInfo.empty() -> OsInfo {
+    OsInfo { id: "", name: "", pretty: "", version_id: "", id_like: "" }
+}
+
+fn unquote(raw: str) -> str {
+    let s = raw.trim()
+    if s.len() >= 2 {
+        let first = s.byte(0)
+        let last = s.byte(s.len() - 1)
+        if (first == '"' && last == '"') || (first == '\'' && last == '\'') {
+            return s[1..s.len() - 1].clone()
+        }
+    }
+    s.clone()
+}
+
+pub fn parse_os_release(text: str) -> OsInfo {
+    let info = OsInfo.empty()
+    for line in text.lines() {
+        let trimmed = line.trim()
+        if trimmed.len() == 0 || trimmed.starts_with("#") { continue }
+        let eq = trimmed.find("=") catch { NotFound {} => continue }
+        let key = trimmed[0..eq].trim()
+        let value = unquote(trimmed[eq + 1..trimmed.len()])
+        if key == "ID" { info.id = value }
+        else if key == "NAME" { info.name = value }
+        else if key == "PRETTY_NAME" { info.pretty = value }
+        else if key == "VERSION_ID" { info.version_id = value }
+        else if key == "ID_LIKE" { info.id_like = value }
+    }
+    info
+}
+
+/// The OS line: pretty name when present, otherwise name and version, with the CPU arch appended.
+pub fn os_display(info: OsInfo, arch: str) -> str {
+    let base = if info.pretty.len() > 0 {
+        info.pretty.clone()
+    } else if info.name.len() > 0 {
+        if info.version_id.len() > 0 && !info.name.contains(info.version_id) {
+            "${info.name} ${info.version_id}"
+        } else {
+            info.name.clone()
+        }
+    } else {
+        "Linux"
+    }
+    if arch.len() > 0 && !base.contains(arch) { "$base $arch" } else { base }
+}
+
+/// Bytes as binary units with one decimal place for anything above plain bytes.
+pub fn format_size(bytes: u64) -> str {
+    if bytes < 1024 { return "$bytes B" }
+    let units: [str; 5] = ["KiB", "MiB", "GiB", "TiB", "PiB"]
+    let unit = 1024u64
+    let idx = 0u64
+    while idx + 1 < 5 && bytes >= std.u64.saturating_mul(unit, 1024) {
+        unit = std.u64.saturating_mul(unit, 1024)
+        idx += 1
+    }
+    let whole = bytes / unit
+    let rem = bytes % unit
+    let tenth = (std.u64.saturating_mul(rem, 10) + unit / 2) / unit
+    let w = whole
+    let t = tenth
+    if t >= 10 {
+        w += 1
+        t = 0
+    }
+    "${w}.${t} ${units[idx]}"
+}
+
+pub fn percent_of(part: u64, total: u64) -> u64 {
+    if total == 0 { return 0 }
+    let p = std.u64.saturating_mul(part, 100) / total
+    if p > 100 { 100 } else { p }
+}
+
+pub fn format_uptime(total_secs: u64) -> str {
+    let days = total_secs / 86_400
+    let hours = (total_secs % 86_400) / 3600
+    let mins = (total_secs % 3600) / 60
+    let secs = total_secs % 60
+    if days > 0 { return "${days}d ${hours}h ${mins}m" }
+    if hours > 0 { return "${hours}h ${mins}m" }
+    if mins > 0 { return "${mins}m" }
+    "${secs}s"
+}
+
+pub fn parse_uptime(text: str) -> u64 {
+    let t = text.trim()
+    if t.len() == 0 { return 0 }
+    let end = 0u64
+    while end < t.len() && t.byte(end) != ' ' && t.byte(end) != '\t' && t.byte(end) != '\n' { end += 1 }
+    parse_milli(t[0..end]) / 1000
+}
+
+@derive(Eq, Show)
+pub struct CpuInfo {
+    pub model: str,
+    pub cores: u64,
+    pub mhz_milli: u64,
+}
+
+pub fn CpuInfo.empty() -> CpuInfo {
+    CpuInfo { model: "", cores: 0, mhz_milli: 0 }
+}
+
+pub fn parse_cpuinfo(text: str) -> CpuInfo {
+    let info = CpuInfo.empty()
+    let model_name = ""
+    let hardware = ""
+    let processor = ""
+    let mhz_seen = false
+    for line in text.lines() {
+        let colon = line.find(":") catch { NotFound {} => continue }
+        let key = line[0..colon].trim()
+        let value = line[colon + 1..line.len()].trim()
+        if key == "processor" {
+            info.cores += 1
+        } else if key == "model name" && model_name.len() == 0 {
+            model_name = value.clone()
+        } else if key == "Hardware" && hardware.len() == 0 {
+            hardware = value.clone()
+        } else if key == "Processor" && processor.len() == 0 {
+            processor = value.clone()
+        } else if key == "cpu MHz" && !mhz_seen && value.len() > 0 {
+            info.mhz_milli = parse_milli(value)
+            mhz_seen = true
+        }
+    }
+    if model_name.len() > 0 { info.model = model_name }
+    else if hardware.len() > 0 { info.model = hardware }
+    else if processor.len() > 0 { info.model = processor }
+    info
+}
+
+/// `/proc/cpuinfo` on some hypervisors shouts the whole model in capitals; soften known names.
+pub fn prettify_cpu_case(raw: str) -> str {
+    let probe = raw.replace("GHz", "").replace("MHz", "").replace("Hz", "")
+    let has_lower = false
+    let i = 0u64
+    while i < probe.len() {
+        let b = probe.byte(i)
+        if b >= 'a' && b <= 'z' { has_lower = true }
+        i += 1
+    }
+    if has_lower { return raw.clone() }
+    let out = ""
+    let first = true
+    for tok in raw.split(" ") {
+        let t = tok.trim()
+        if t.len() == 0 { continue }
+        if !first { out.push(" ") }
+        first = false
+        if t == "INTEL" { out.push("Intel") }
+        else if t == "XEON" { out.push("Xeon") }
+        else if t == "PLATINUM" { out.push("Platinum") }
+        else if t == "GOLD" { out.push("Gold") }
+        else if t == "SILVER" { out.push("Silver") }
+        else if t == "BRONZE" { out.push("Bronze") }
+        else if t == "AMD" { out.push("AMD") }
+        else if t == "RYZEN" { out.push("Ryzen") }
+        else if t == "THREADRIPPER" { out.push("Threadripper") }
+        else if t == "EPYC" { out.push("EPYC") }
+        else if t == "CORE" { out.push("Core") }
+        else if t == "CPU" { out.push("CPU") }
+        else if t == "APPLE" { out.push("Apple") }
+        else if t == "SILICON" { out.push("Silicon") }
+        else if t == "ARM" { out.push("ARM") }
+        else if t == "QUALCOMM" { out.push("Qualcomm") }
+        else if t == "SNAPDRAGON" { out.push("Snapdragon") }
+        else if t == "NEOVERSE" { out.push("Neoverse") }
+        else if t == "GRAVITON" { out.push("Graviton") }
+        else if t == "HYGON" { out.push("Hygon") }
+        else if t.ends_with("GHz") || t.ends_with("MHz") || t.ends_with("Hz") { out.push(t) }
+        else {
+            let has_digit = false
+            for j in 0..t.len() {
+                let b = t.byte(j)
+                if b >= '0' && b <= '9' { has_digit = true }
+            }
+            if has_digit {
+                out.push(t)
+            } else {
+                let low = std.text.ascii_lower_str(t)
+                if low.len() > 0 {
+                    let cap = std.text.ascii_upper_str(low[0..1].clone())
+                    let tail = low[1..low.len()].clone()
+                    out.push(cap)
+                    out.push(tail)
+                }
+            }
+        }
+    }
+    out
+}
+
+pub fn clean_cpu_model(raw: str) -> str {
+    let replaced = raw.replace("(R)", "").replace("(TM)", "").replace("(tm)", "")
+    prettify_cpu_case(collapse_spaces(replaced))
+}
+
+pub fn format_ghz(mhz_milli: u64) -> str {
+    let hundredths = (mhz_milli + 5_000) / 10_000
+    if hundredths == 0 { return "" }
+    let whole = hundredths / 100
+    let frac = hundredths % 100
+    if frac < 10 { "${whole}.0${frac}GHz" } else { "${whole}.${frac}GHz" }
+}
+
+pub fn cpu_display(info: CpuInfo) -> str {
+    let model = clean_cpu_model(info.model)
+    let cores = if info.cores > 0 { info.cores } else { 1 }
+    let core_txt = if cores == 1 { "1 core" } else { "${cores} cores" }
+    if model.len() == 0 { return "Unknown CPU (${core_txt})" }
+    let has_freq = model.contains("GHz") || model.contains("MHz") || model.contains("@")
+    if !has_freq && info.mhz_milli > 0 {
+        let ghz = format_ghz(info.mhz_milli)
+        if ghz.len() > 0 { return "${model} (${core_txt}) @ ${ghz}" }
+    }
+    "${model} (${core_txt})"
+}
+
+@derive(Copy, Eq, Show)
+pub struct MemInfo {
+    pub total: u64,
+    pub available: u64,
+    pub free: u64,
+    pub buffers: u64,
+    pub cached: u64,
+    pub swap_total: u64,
+    pub swap_free: u64,
+}
+
+pub fn MemInfo.zero() -> MemInfo {
+    MemInfo { total: 0, available: 0, free: 0, buffers: 0, cached: 0, swap_total: 0, swap_free: 0 }
+}
+
+fn meminfo_line(line: str) -> Option<(str, u64)> {
+    let colon = line.find(":") catch { NotFound {} => return .None }
+    let key = line[0..colon].trim()
+    let rest = line[colon + 1..line.len()].trim()
+    let end = 0u64
+    while end < rest.len() && rest.byte(end) >= '0' && rest.byte(end) <= '9' { end += 1 }
+    if end == 0 { return .None }
+    let kb = parse_u64_or(rest[0..end], 0)
+    .Some((key.clone(), std.u64.saturating_mul(kb, 1024)))
+}
+
+pub fn parse_meminfo(text: str) -> MemInfo {
+    let m = MemInfo.zero()
+    let sreclaim = 0u64
+    let has_available = false
+    for line in text.lines() {
+        if meminfo_line(line) is .Some(pair) {
+            let key = pair.0
+            let bytes = pair.1
+            if key == "MemTotal" { m.total = bytes }
+            else if key == "MemAvailable" { m.available = bytes; has_available = true }
+            else if key == "MemFree" { m.free = bytes }
+            else if key == "Buffers" { m.buffers = bytes }
+            else if key == "Cached" { m.cached = bytes }
+            else if key == "SReclaimable" { sreclaim = bytes }
+            else if key == "SwapTotal" { m.swap_total = bytes }
+            else if key == "SwapFree" { m.swap_free = bytes }
+        }
+    }
+    if !has_available || m.available == 0 {
+        m.available = std.u64.saturating_add(std.u64.saturating_add(m.free, m.buffers), std.u64.saturating_add(m.cached, sreclaim))
+    }
+    if m.available > m.total { m.available = m.total }
+    if m.swap_free > m.swap_total { m.swap_free = m.swap_total }
+    m
+}
+
+pub fn mem_used(m: MemInfo) -> u64 {
+    if m.total > m.available { m.total - m.available } else { 0 }
+}
+
+pub fn swap_used(m: MemInfo) -> u64 {
+    if m.swap_total > m.swap_free { m.swap_total - m.swap_free } else { 0 }
+}
+
+pub fn is_ipv4(s: str) -> bool {
+    let parts = s.split(".")
+    if parts.len() != 4 { return false }
+    for part in parts {
+        if part.len() == 0 || part.len() > 3 { return false }
+        for i in 0..part.len() {
+            let b = part.byte(i)
+            if b < '0' || b > '9' { return false }
+        }
+        let n = parse_u64_or(part, 999)
+        if n > 255 { return false }
+    }
+    true
+}
+
+pub fn usable_ipv4(ip: str) -> bool {
+    if !is_ipv4(ip) { return false }
+    !ip.starts_with("127.") && !ip.starts_with("169.254.") && ip != "0.0.0.0"
+}
+
+/// Local-scope IPv4 addresses from `/proc/net/fib_trie`, in file order, minus loopback/link-local.
+pub fn parse_fib_trie(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let in_local = false
+    let pending = ""
+    for raw in text.lines() {
+        let line = raw.trim()
+        if line == "Local:" {
+            in_local = true
+            pending = ""
+            continue
+        }
+        if !in_local { continue }
+        if line.len() > 0 && !raw.starts_with(" ") && line.ends_with(":") {
+            in_local = false
+            pending = ""
+            continue
+        }
+        if line.starts_with("|-- ") {
+            let tok = line[4..line.len()].trim()
+            pending = if usable_ipv4(tok) { tok.clone() } else { "" }
+        } else if line.starts_with("/32") && line.ends_with("host LOCAL") {
+            if pending.len() > 0 {
+                let seen = false
+                for existing in out {
+                    if existing == pending { seen = true }
+                }
+                if !seen { out.push(pending.clone()) }
+                pending = ""
+            }
+        } else if line.len() > 0 && !line.starts_with("/") {
+            pending = ""
+        }
+    }
+    out
+}
+
+fn hex_nibble(b: u8) -> u8 {
+    if b >= '0' && b <= '9' { return b - '0' }
+    if b >= 'a' && b <= 'f' { return b - 'a' + 10 }
+    if b >= 'A' && b <= 'F' { return b - 'A' + 10 }
+    255
+}
+
+pub fn parse_ipv6_line(line: str) -> Option<str> {
+    let fields: Vec<str> = []
+    for part in line.split(" ") {
+        if part.len() > 0 { fields.push(part.clone()) }
+    }
+    if fields.len() < 6 { return .None }
+    let raw = fields[0]
+    if raw.len() != 32 { return .None }
+    let dev = fields[5]
+    let scope = fields[3]
+    if dev == "lo" || scope == "20" || raw.starts_with("fe80") { return .None }
+    let bytes: [u8; 16] = [0; 16]
+    let i = 0u64
+    while i < 16 {
+        let hi = hex_nibble(raw.byte(i * 2))
+        let lo = hex_nibble(raw.byte(i * 2 + 1))
+        if hi == 255 || lo == 255 { return .None }
+        bytes[i] = (hi << 4) | lo
+        i += 1
+    }
+    .Some(std.sys.format_ipv6(bytes))
+}
+
+pub fn parse_ipv6_table(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in text.lines() {
+        if parse_ipv6_line(line) is .Some(addr) {
+            let seen = false
+            for existing in out {
+                if existing == addr { seen = true }
+            }
+            if !seen { out.push(addr) }
+        }
+    }
+    out
+}
+
+pub fn parse_dpkg_count(text: str) -> u64 {
+    let n = 0u64
+    for line in text.lines() {
+        if line.starts_with("Package:") { n += 1 }
+    }
+    n
+}
+
+pub fn parse_apk_count(text: str) -> u64 {
+    let n = 0u64
+    for line in text.lines() {
+        if line.starts_with("P:") { n += 1 }
+    }
+    n
+}
+
+pub fn count_lines(text: str) -> u64 {
+    let n = 0u64
+    for line in text.lines() {
+        if line.trim().len() > 0 { n += 1 }
+    }
+    n
+}
+
+pub fn uevent_field(text: str, key: str) -> Option<str> {
+    for line in text.lines() {
+        let eq = line.find("=") catch { NotFound {} => continue }
+        if line[0..eq] == key { return .Some(line[eq + 1..line.len()].trim().clone()) }
+    }
+    .None
+}
+
+/// A human GPU name from sysfs driver/PCI vendor ids, or None for plain framebuffers.
+pub fn gpu_name(driver_raw: str, pci_id_raw: str) -> Option<str> {
+    let driver = std.text.ascii_lower_str(driver_raw.trim())
+    let id = std.text.ascii_upper_str(pci_id_raw.trim())
+    let vendor = if id.len() >= 4 { id[0..4].clone() } else { id.clone() }
+    if driver == "virtio_gpu" { return .Some("Virtio GPU") }
+    if driver == "vmwgfx" { return .Some("VMware SVGA II") }
+    if driver == "qxl" { return .Some("QEMU QXL") }
+    if driver == "bochs-drm" || driver == "bochs" { return .Some("Bochs VGA") }
+    if vendor == "15AD" { return .Some("VMware SVGA II") }
+    if vendor == "1234" { return .Some("QEMU stdvga") }
+    if vendor == "1AF4" { return .Some("Virtio GPU") }
+    if vendor == "1B36" { return .Some("QEMU VGA") }
+    if vendor == "80EE" { return .Some("VirtualBox Graphics Adapter") }
+    if vendor == "1414" { return .Some("Hyper-V Virtual VGA") }
+    if vendor == "1013" { return .Some("Cirrus Logic GD 5446") }
+    if vendor == "10DE" || driver == "nvidia" { return .Some("NVIDIA GPU") }
+    if vendor == "1002" || driver == "amdgpu" || driver == "radeon" { return .Some("AMD GPU") }
+    if vendor == "8086" || driver == "i915" || driver == "xe" { return .Some("Intel GPU") }
+    if vendor == "102B" { return .Some("Matrox GPU") }
+    if vendor == "1A03" { return .Some("ASPEED GPU") }
+    if vendor == "5333" { return .Some("S3 GPU") }
+    .None
+}
+
+pub fn pci_class_is_display(class_raw: str) -> bool {
+    let c = class_raw.trim()
+    c.starts_with("0x03")
+}
+
+fn version_token(text: str) -> str {
+    let token = ""
+    let lines_done = false
+    for line in text.lines() {
+        if lines_done { break }
+        lines_done = true
+        for raw in line.split(" ") {
+            let t = raw.trim()
+            if t.len() == 0 { continue }
+            let start = if t.starts_with("v") && t.len() > 1 && t.byte(1) >= '0' && t.byte(1) <= '9' { 1u64 } else { 0u64 }
+            if start >= t.len() { continue }
+            if t.byte(start) < '0' || t.byte(start) > '9' { continue }
+            let end = start
+            while end < t.len() {
+                let b = t.byte(end)
+                if b == '(' || b == ')' || b == ',' || b == ';' || b == ':' { break }
+                end += 1
+            }
+            let cand = t[start..end].trim()
+            if cand.len() > 0 && cand.contains(".") {
+                token = cand.clone()
+                break
+            }
+        }
+    }
+    token
+}
+
+/// `"zsh 5.9"` from `$SHELL` and the output of `shell --version`, even when output is absent.
+pub fn format_shell(shell_path: str, version_output: str) -> str {
+    let name = basename(shell_path)
+    if name.len() == 0 { return "sh" }
+    let ver = version_token(version_output)
+    if ver.len() > 0 { "${name} ${ver}" } else { name }
+}
+
+/// The DE/WM label from desktop environment variables, with the session kind in parentheses.
+pub fn desktop_display(current: str, session: str, session_type: str, wayland: bool) -> str {
+    let name = current.trim().clone()
+    if name.len() > 0 && name.contains(":") {
+        let parts = name.split(":")
+        let last = parts[parts.len() - 1].trim()
+        if last.len() > 0 { name = last.clone() }
+    }
+    if name.len() == 0 { name = session.trim().clone() }
+    if name.len() == 0 { return "" }
+    let kind = std.text.ascii_lower_str(session_type.trim())
+    if kind == "wayland" || (kind.len() == 0 && wayland) { "${name} (Wayland)" }
+    else if kind == "x11" { "${name} (X11)" }
+    else { name }
+}
+
+/// Map a window-manager/process name to a friendly label.
+pub fn wm_display(comm: str) -> str {
+    if comm == "gnome-shell" || comm == "mutter" { "GNOME" }
+    else if comm == "kwin_wayland" || comm == "kwin_x11" || comm == "plasmashell" { "KDE Plasma" }
+    else if comm == "xfce4-session" || comm == "xfwm4" { "Xfce" }
+    else if comm == "cinnamon" { "Cinnamon" }
+    else if comm == "mate-panel" || comm == "marco" { "MATE" }
+    else if comm == "lxqt-session" { "LXQt" }
+    else if comm == "sway" { "Sway" }
+    else if comm == "Hyprland" { "Hyprland" }
+    else if comm == "i3" { "i3" }
+    else if comm == "bspwm" { "bspwm" }
+    else if comm == "openbox" { "Openbox" }
+    else if comm == "awesome" { "awesome" }
+    else if comm == "dwm" { "dwm" }
+    else if comm == "xmonad" { "xmonad" }
+    else if comm == "qtile" { "Qtile" }
+    else if comm == "river" { "River" }
+    else if comm == "wayfire" { "Wayfire" }
+    else if comm == "labwc" { "Labwc" }
+    else if comm == "niri" { "niri" }
+    else if comm == "weston" { "Weston" }
+    else if comm == "icewm" { "IceWM" }
+    else if comm == "fluxbox" { "Fluxbox" }
+    else if comm == "jwm" { "JWM" }
+    else { "" }
+}

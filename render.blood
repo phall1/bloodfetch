@@ -1,0 +1,329 @@
+/// Layout and ANSI colouring for the fetch block. Pure: everything it reads comes from Fetch.
+namespace bloodfetch
+
+pub struct RenderOpts {
+    pub width: u64,
+    pub color: ColorPlan,
+    pub compact: bool,
+    pub logo: Option<Logo>,
+}
+
+struct Row {
+    label: str,
+    value: str,
+    percent: Option<u64>,
+}
+
+const LOGO_GAP: u64 = 3
+const SIDE_MIN_INFO: u64 = 28
+const INFO_MAX: u64 = 64
+
+fn row(label: str, value: str) -> Row {
+    Row { label: label.clone(), value: value.clone(), percent: .None }
+}
+
+fn meter_row(label: str, value: str, percent: u64) -> Row {
+    Row { label: label.clone(), value: value.clone(), percent: .Some(percent) }
+}
+
+/// Which rows appear, in display order. Compact keeps the essentials and drops every meter.
+pub fn build_rows(f: Fetch, compact: bool) -> Vec<Row> {
+    let rows: Vec<Row> = []
+    rows.push(row("OS", f.os))
+    if f.host_model is .Some(model) {
+        if model.len() > 0 { rows.push(row("Host", model)) }
+    }
+    if f.kernel.len() > 0 { rows.push(row("Kernel", f.kernel)) }
+    if f.uptime.len() > 0 { rows.push(row("Uptime", f.uptime)) }
+    if f.packages is .Some(count) {
+        let manager = f.package_manager ?? "system"
+        rows.push(row("Packages", "${count} (${manager})"))
+    }
+    if f.shell.len() > 0 { rows.push(row("Shell", f.shell)) }
+    if f.terminal.len() > 0 { rows.push(row("Terminal", f.terminal)) }
+    if !compact {
+        if f.desktop is .Some(desktop) && desktop.len() > 0 {
+            rows.push(row("Desktop", desktop))
+        }
+    }
+    if f.cpu.len() > 0 { rows.push(row("CPU", f.cpu)) }
+    if !compact {
+        if f.gpu is .Some(gpu) && gpu.len() > 0 { rows.push(row("GPU", gpu)) }
+    }
+    if f.memory_total_bytes > 0 {
+        let value = "${format_size(f.memory_used_bytes)} / ${format_size(f.memory_total_bytes)}"
+        let pct = percent_of(f.memory_used_bytes, f.memory_total_bytes)
+        if compact { rows.push(row("Memory", value)) } else { rows.push(meter_row("Memory", value, pct)) }
+    }
+    if !compact && f.swap_total_bytes > 0 {
+        let value = "${format_size(f.swap_used_bytes)} / ${format_size(f.swap_total_bytes)}"
+        let pct = percent_of(f.swap_used_bytes, f.swap_total_bytes)
+        rows.push(meter_row("Swap", value, pct))
+    }
+    if f.disk_total_bytes > 0 {
+        let value = "${format_size(f.disk_used_bytes)} / ${format_size(f.disk_total_bytes)}"
+        let pct = percent_of(f.disk_used_bytes, f.disk_total_bytes)
+        if compact { rows.push(row("Disk /", value)) } else { rows.push(meter_row("Disk /", value, pct)) }
+    }
+    if !compact && f.ip_addresses.len() > 0 {
+        rows.push(row("Local IP", std.text.join(f.ip_addresses, ", ")))
+    }
+    if !compact {
+        if f.battery is .Some(bat) {
+            let status = if bat.status.len() > 0 { bat.status } else { "Battery" }
+            rows.push(meter_row("Battery", status, bat.percent))
+        }
+    }
+    rows
+}
+
+fn label_width(rows: Vec<Row>) -> u64 {
+    let best = 0u64
+    for r in rows {
+        let w = display_width(r.label)
+        if w > best { best = w }
+    }
+    best
+}
+
+/// Largest meter that still leaves room for the whole reading on one line,
+/// over a minimum 12-cell text column. Zero means the row drops its meter.
+fn meter_cells(value_width: u64, value_cells: u64) -> u64 {
+    for cells in [10u64, 8, 6, 4] {
+        let prefix = cells + 6
+        if value_width >= prefix + 12 && value_width - prefix >= value_cells {
+            return cells
+        }
+    }
+    0
+}
+
+/// Rendered meter cells, already coloured; empty cells use a dim block.
+fn render_meter(pct: u64, cells: u64, color: ColorPlan) -> str {
+    let clamped = if pct > 100 { 100 } else { pct }
+    let filled = (clamped * cells + 50) / 100
+    let out = ""
+    let i = 0u64
+    while i < cells {
+        let on = i < filled
+        let glyph = if on { "█" } else { "░" }
+        if color.enabled {
+            let rgb = if on { bar_fill_rgb(i, cells) } else { bar_empty_rgb() }
+            out.push(sgr_fg(rgb, color.truecolor))
+            out.push(glyph)
+            out.push(sgr_reset())
+        } else {
+            out.push(glyph)
+        }
+        i += 1
+    }
+    out
+}
+
+fn paint(text: str, rgb: Rgb, color: ColorPlan) -> str {
+    if !color.enabled { return text.clone() }
+    "${sgr_fg(rgb, color.truecolor)}${text}${sgr_reset()}"
+}
+
+fn paint_bold(text: str, rgb: Rgb, color: ColorPlan) -> str {
+    if !color.enabled { return text.clone() }
+    "${sgr_bold_fg(rgb, color.truecolor)}${text}${sgr_reset()}"
+}
+
+fn underline(width: u64, color: ColorPlan) -> str {
+    let out = ""
+    let cells = if width == 0 { 1 } else { width }
+    let i = 0u64
+    while i < cells {
+        if color.enabled {
+            let rgb = ramp(i * 200 / cells, 255)
+            out.push(sgr_fg(rgb, color.truecolor))
+            out.push("─")
+            out.push(sgr_reset())
+        } else {
+            out.push("─")
+        }
+        i += 1
+    }
+    out
+}
+
+fn header_lines(f: Fetch, info_width: u64, color: ColorPlan) -> Vec<str> {
+    let user = if f.user.len() > 0 { f.user } else { "user" }
+    let host = if f.host.len() > 0 { f.host } else { "host" }
+    let plain_w = display_width(user) + 1 + display_width(host)
+    let header = if color.enabled {
+        let hot: Rgb = Rgb { r: 255, g: 94, b: 138 }
+        let deep: Rgb = Rgb { r: 255, g: 42, b: 92 }
+        let at = paint("@", dim_rgb(), color)
+        "${paint_bold(user, hot, color)}${at}${paint_bold(host, deep, color)}"
+    } else {
+        "${user}@${host}"
+    }
+    let desired_rule = if plain_w > 30 { plain_w } else { 30 }
+    let rule_w = if desired_rule > info_width { info_width } else { desired_rule }
+    let lines: Vec<str> = []
+    if plain_w <= info_width {
+        lines.push(header)
+    } else {
+        let flat = "${user}@${host}"
+        for part in hard_split(flat, info_width) {
+            if color.enabled {
+                let hot: Rgb = Rgb { r: 255, g: 94, b: 138 }
+                lines.push(paint_bold(part, hot, color))
+            } else {
+                lines.push(part.clone())
+            }
+        }
+    }
+    lines.push(underline(rule_w, color))
+    lines
+}
+
+/// Info column for `info_width` cells (minimum 16): header, rows, optional palette.
+fn info_lines(f: Fetch, opts: RenderOpts, info_width: u64) -> Vec<str> {
+    let width = if info_width < 16 { 16 } else { info_width }
+    let rows = build_rows(f, opts.compact)
+    let label_max = label_width(rows)
+    let label_col = label_max + 2
+    let value_width = if width > label_col + 8 { width - label_col } else { 8 }
+    let out: Vec<str> = []
+    for line in header_lines(f, width, opts.color) { out.push(line.clone()) }
+    let idx = 0u64
+    let count = rows.len()
+    for r in rows {
+        let label_plain = "${r.label}:"
+        let pad = if label_col > display_width(label_plain) { label_col - display_width(label_plain) } else { 1 }
+        let label_rgb = label_rgb(idx, count)
+        let label_text = paint_bold(label_plain, label_rgb, opts.color)
+        let indent = "${label_text}${spaces(pad)}"
+        let blank_indent = spaces(label_col)
+        let has_meter = false
+        let cells = if r.percent is .Some(_) && !opts.compact {
+            meter_cells(value_width, display_width(r.value))
+        } else { 0 }
+        if cells > 0 { has_meter = true }
+        let prefix_w = if has_meter { cells + 6 } else { 0 }
+        let text_width = if has_meter { value_width - prefix_w } else { value_width }
+        if r.percent is .Some(pct) && has_meter {
+            let meter = render_meter(pct, cells, opts.color)
+            let pct_plain = pad_left("${pct}%", 4)
+            let pct_text = paint(pct_plain, ramp(128, 255), opts.color)
+            let prefix = "${meter} ${pct_text} "
+            let lines = wrap_text(r.value, text_width)
+            let li = 0u64
+            for part in lines {
+                let shown = paint(part, value_rgb(), opts.color)
+                if li == 0 {
+                    out.push("${indent}${prefix}${shown}")
+                } else {
+                    out.push("${blank_indent}${shown}")
+                }
+                li += 1
+            }
+        } else {
+            let lines = wrap_text(r.value, text_width)
+            let li = 0u64
+            for part in lines {
+                let shown = paint(part, value_rgb(), opts.color)
+                if li == 0 {
+                    out.push("${indent}${shown}")
+                } else {
+                    out.push("${blank_indent}${shown}")
+                }
+                li += 1
+            }
+        }
+        idx += 1
+    }
+    if opts.color.enabled && !opts.compact {
+        out.push("")
+        let row_a = ""
+        let i = 0u64
+        while i < 8 {
+            row_a.push(palette_swatch(i))
+            i += 1
+        }
+        out.push(row_a)
+        let row_b = ""
+        let j = 8u64
+        while j < 16 {
+            row_b.push(palette_swatch(j))
+            j += 1
+        }
+        out.push(row_b)
+    }
+    out
+}
+
+fn render_logo(logo: Logo, color: ColorPlan) -> Vec<str> {
+    let out: Vec<str> = []
+    let total = logo.lines.len()
+    let i = 0u64
+    for line in logo.lines {
+        if line.len() == 0 {
+            out.push("")
+        } else if color.enabled {
+            let rgb = ramp(i * 255 / (if total > 1 { total - 1 } else { 1 }), 255)
+            out.push("${sgr_fg(rgb, color.truecolor)}${line}${sgr_reset()}")
+        } else {
+            out.push(line.clone())
+        }
+        i += 1
+    }
+    out
+}
+
+/// The whole fetch block as one newline-terminated string.
+pub fn render_fetch(f: Fetch, opts: RenderOpts) -> str {
+    let width = if opts.width < 20 { 20 } else { opts.width }
+    let lines: Vec<str> = []
+    match opts.logo {
+        .None => {
+            for line in info_lines(f, opts, width) { lines.push(line.clone()) }
+        }
+        .Some(logo) => {
+            let art = render_logo(logo, opts.color)
+            let logo_w = max_line_width(logo.lines)
+            let side_by_side = width >= logo_w + LOGO_GAP + SIDE_MIN_INFO
+            if logo_w > width {
+                // Too narrow to draw the art without it wrapping; readings win.
+                for line in info_lines(f, opts, width) { lines.push(line.clone()) }
+            } else if side_by_side {
+                let room = width - logo_w - LOGO_GAP
+                let info_w = if room > INFO_MAX { INFO_MAX } else { room }
+                let info = info_lines(f, opts, info_w)
+                let total = if art.len() > info.len() { art.len() } else { info.len() }
+                let i = 0u64
+                while i < total {
+                    let has_logo = i < art.len()
+                    let has_info = i < info.len()
+                    if has_logo && has_info {
+                        let plain_w = display_width(logo.lines[i])
+                        let pad = if logo_w > plain_w { logo_w - plain_w } else { 0 }
+                        lines.push("${art[i]}${spaces(pad)}${spaces(LOGO_GAP)}${info[i]}")
+                    } else if has_info {
+                        let lead = spaces(logo_w + LOGO_GAP)
+                        lines.push("${lead}${info[i]}")
+                    } else {
+                        lines.push(art[i].clone())
+                    }
+                    i += 1
+                }
+            } else {
+                for line in art { lines.push(line.clone()) }
+                if lines.len() > 0 { lines.push("") }
+                for line in info_lines(f, opts, width) { lines.push(line.clone()) }
+            }
+        }
+    }
+    let body = std.text.join(lines, "\n")
+    "${body}\n"
+}
+
+/// Resolve the logo for the options and fetched distro. None means draw no logo.
+pub fn resolve_logo(f: Fetch, requested: str, no_logo: bool) -> Option<Logo> {
+    if no_logo { return .None }
+    let id = if requested == "auto" { resolve_for_distro(f.distro, f.distro_like) } else { canonical_id(requested) }
+    find(id)
+}

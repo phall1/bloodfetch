@@ -1,0 +1,58 @@
+namespace bloodfetch
+
+test "theme ramp endpoints and midpoint" {
+    let hot = ramp(0, 255)
+    assert hot.r == 255 && hot.g == 94 && hot.b == 138
+    let ox = ramp(255, 255)
+    assert ox.r == 82 && ox.g == 7 && ox.b == 26
+    let mid = ramp(128, 255)
+    assert mid.r == 224 && mid.g == 18 && mid.b == 57
+    let anchored = ramp(500, 255)
+    assert anchored.r == 82
+}
+
+test "theme labels stay in the bright half" {
+    let first = label_rgb(0, 14)
+    assert first.r == 255
+    let last = label_rgb(13, 14)
+    assert last.r == 215
+    let single = label_rgb(0, 1)
+    assert single.r == 255
+    assert label_rgb(99, 14) == last
+}
+
+test "theme xterm256 quantisation" {
+    assert xterm256(Rgb { r: 0, g: 0, b: 0 }) == 16
+    assert xterm256(Rgb { r: 255, g: 255, b: 255 }) == 231
+    assert xterm256(Rgb { r: 255, g: 0, b: 0 }) == 196
+    assert xterm256(Rgb { r: 128, g: 128, b: 128 }) == 244
+}
+
+test "theme sgr encoders" {
+    let c = Rgb { r: 255, g: 94, b: 138 }
+    assert sgr_fg(c, true) == "\u{1b}[38;2;255;94;138m"
+    assert sgr_bold_fg(c, true) == "\u{1b}[1;38;2;255;94;138m"
+    assert sgr_fg(c, false).starts_with("\u{1b}[38;5;")
+    assert sgr_bold_fg(c, false).starts_with("\u{1b}[1;38;5;")
+    assert sgr_reset() == "\u{1b}[0m"
+    assert palette_swatch(0) == "\u{1b}[40m  \u{1b}[0m"
+    assert palette_swatch(7) == "\u{1b}[47m  \u{1b}[0m"
+    assert palette_swatch(8) == "\u{1b}[100m  \u{1b}[0m"
+    assert palette_swatch(15) == "\u{1b}[107m  \u{1b}[0m"
+}
+
+test "theme bars" {
+    let a = bar_fill_rgb(0, 10)
+    let b = bar_fill_rgb(9, 10)
+    assert a != b
+    assert bar_empty_rgb().r == 74
+    assert ColorPlan.off().enabled == false
+}
+
+test "theme color plan honours flags" {
+    provide { std.sys.Host, std.os.Libc } {
+        let off = color_plan(true)
+        assert !off.enabled
+        assert !off.truecolor
+    }
+}

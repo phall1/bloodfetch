@@ -1,0 +1,375 @@
+/// Live readings from /proc, /sys, the environment, two libc calls, and two optional helpers.
+namespace bloodfetch
+
+@repr(C)
+struct StatVfs {
+    bsize: u64
+    frsize: u64
+    blocks: u64
+    bfree: u64
+    bavail: u64
+    files: u64
+    ffree: u64
+    favail: u64
+    fsid: u64
+    flag: u64
+    namemax: u64
+    spare: [u64; 6]
+}
+
+@derive(Copy)
+@repr(C)
+struct WinSize {
+    ws_row: u16
+    ws_col: u16
+    ws_xpixel: u16
+    ws_ypixel: u16
+}
+
+priv extern service HostSys {
+    @target(os: "linux")
+    fn statvfs(path: std.ffi.CStr, mut buf: StatVfs) -> i32 = "statvfs"
+    @target(os: "linux")
+    fn ioctl(fd: i32, request: u64, mut ws: WinSize) -> i32 = "ioctl"
+}
+
+/// Missing or unreadable probe files are expected (containers lack sysfs); fall back to "".
+pub fn read_file(path: str) -> str needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path) catch { std.sys.IoError { .. } | std.Malformed { .. } => return "" }
+    text
+}
+
+fn read_bytes(path: str) -> Vec<u8> needs { std.sys.Fs } {
+    std.sys.Fs.read(path) catch { std.sys.IoError { .. } => [] }
+}
+
+pub fn env_or(name: str, fallback: str) -> str needs { std.sys.Env } {
+    std.sys.Env.var(name) ?? fallback
+}
+
+fn env_hostname() -> str needs { std.sys.Env } {
+    let name = std.sys.Env.hostname() catch { std.sys.IoError { .. } => return "" }
+    name
+}
+
+pub fn arch_name() -> str {
+    match std.os.host_cpu() {
+        .X86_64 => "x86_64",
+        .Aarch64 => "aarch64",
+    }
+}
+
+pub fn terminal_width() -> u64 needs { std.sys.Env, std.os.Libc, HostSys } {
+    let cols = 0u64
+    if std.os.target() is .Linux {
+        let ws = WinSize { ws_row: 0, ws_col: 0, ws_xpixel: 0, ws_ypixel: 0 }
+        let rc = HostSys.ioctl(1, 0x5413, mut ws)
+        if rc == 0 && ws.ws_col > 0 { cols = ws.ws_col.to_u64() }
+    }
+    if cols >= 20 {
+        if cols > 500 { return 500 }
+        return cols
+    }
+    if std.sys.Env.var("COLUMNS") is .Some(raw) {
+        let n = std.num.parse_u64(raw.trim()) catch { std.Malformed { .. } | std.Overflow { .. } => 0 }
+        if n >= 20 {
+            if n > 500 { return 500 }
+            return n
+        }
+    }
+    80
+}
+
+pub fn collect_packages() -> Option<(u64, str)> needs { std.sys.Fs, std.sys.Process } {
+    let dpkg = parse_dpkg_count(read_file("/var/lib/dpkg/status"))
+    if dpkg > 0 { return .Some((dpkg, "dpkg")) }
+    let pacman_entries = std.sys.Fs.list("/var/lib/pacman/local") catch { std.sys.IoError { .. } => [] }
+    let pacman = 0u64
+    for entry in pacman_entries {
+        if entry.kind is .Dir { pacman += 1 }
+    }
+    if pacman > 0 { return .Some((pacman, "pacman")) }
+    let apk = parse_apk_count(read_file("/lib/apk/db/installed"))
+    if apk > 0 { return .Some((apk, "apk")) }
+    let rpm = count_lines(run_capture("rpm", [], 400_000_000))
+    if rpm > 0 { return .Some((rpm, "rpm")) }
+    .None
+}
+
+priv fn run_capture(program: str, args: Vec<str>, timeout_ns: u64) -> str needs { std.sys.Process } {
+    let cmd = std.sys.command(program)
+    for a in args {
+        std.sys.arg(mut cmd, a)
+    }
+    cmd.timeout_ns = timeout_ns
+    let out = std.sys.Process.run(cmd) catch { std.sys.IoError { .. } | std.sys.Nonzero { .. } => return "" }
+    out.stdout
+}
+
+pub fn collect_shell() -> str needs { std.sys.Env, std.sys.Process } {
+    let raw = env_or("SHELL", "")
+    if raw.trim().len() == 0 { return "sh" }
+    let name = basename(raw.trim())
+    let args: Vec<str> = ["--version"]
+    let out = if name == "sh" || name == "dash" || name == "ash" {
+        ""
+    } else {
+        run_capture(raw.trim(), args, 200_000_000)
+    }
+    format_shell(raw, out)
+}
+
+pub fn collect_terminal() -> str needs { std.sys.Env } {
+    if std.sys.Env.var("TERM_PROGRAM") is .Some(tp) && tp.trim().len() > 0 {
+        let program = tp.trim()
+        if std.sys.Env.var("TERM_PROGRAM_VERSION") is .Some(ver) && ver.trim().len() > 0 {
+            return "${program} ${ver.trim()}"
+        }
+        return program.clone()
+    }
+    if env_or("KITTY_WINDOW_ID", "").len() > 0 { return "kitty" }
+    if env_or("ALACRITTY_SOCKET", "").len() > 0 { return "Alacritty" }
+    if env_or("WEZTERM_EXECUTABLE", "").len() > 0 { return "WezTerm" }
+    if env_or("GHOSTTY_RESOURCES_DIR", "").len() > 0 { return "Ghostty" }
+    if env_or("WT_SESSION", "").len() > 0 { return "Windows Terminal" }
+    if std.sys.Env.var("TERM") is .Some(term) && term.trim().len() > 0 { return term.trim().clone() }
+    "unknown"
+}
+
+priv fn digits_only(s: str) -> bool {
+    if s.len() == 0 { return false }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b < '0' || b > '9' { return false }
+    }
+    true
+}
+
+fn scan_wm() -> Option<str> needs { std.sys.Fs } {
+    let entries = std.sys.Fs.list("/proc") catch { std.sys.IoError { .. } => return .None }
+    for entry in entries {
+        if !digits_only(entry.name) { continue }
+        let comm = read_file("/proc/${entry.name}/comm").trim().clone()
+        let label = wm_display(comm)
+        if label.len() > 0 { return .Some(label) }
+    }
+    .None
+}
+
+pub fn collect_desktop() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    let current = env_or("XDG_CURRENT_DESKTOP", "")
+    let session = if current.trim().len() > 0 {
+        ""
+    } else if env_or("XDG_SESSION_DESKTOP", "").trim().len() > 0 {
+        env_or("XDG_SESSION_DESKTOP", "")
+    } else {
+        env_or("DESKTOP_SESSION", "")
+    }
+    let session_type = env_or("XDG_SESSION_TYPE", "")
+    let wayland = env_or("WAYLAND_DISPLAY", "").trim().len() > 0
+    let direct = desktop_display(current, session, session_type, wayland)
+    if direct.len() > 0 { return .Some(direct) }
+    let display = env_or("DISPLAY", "").trim().len() > 0
+    if !display && !wayland { return .None }
+    if scan_wm() is .Some(label) {
+        let shown = desktop_display("", label, session_type, wayland)
+        if shown.len() > 0 { return .Some(shown) }
+    }
+    .None
+}
+
+fn push_unique(mut items: Vec<str>, value: str) {
+    if value.len() == 0 { return }
+    for existing in items {
+        if existing == value { return }
+    }
+    items.push(value.clone())
+}
+
+pub fn collect_gpu() -> Option<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let nv_dirs = std.sys.Fs.list("/proc/driver/nvidia/gpus") catch { std.sys.IoError { .. } => [] }
+    for entry in nv_dirs {
+        let info = read_file("/proc/driver/nvidia/gpus/${entry.name}/information")
+        for line in info.lines() {
+            let trimmed = line.trim()
+            if trimmed.starts_with("Model:") {
+                push_unique(mut out, trimmed[6..trimmed.len()].trim().clone())
+            }
+        }
+    }
+    if out.len() > 0 { return .Some(std.text.join(out, ", ")) }
+    let cards = std.sys.Fs.list("/sys/class/drm") catch { std.sys.IoError { .. } => [] }
+    for entry in cards {
+        if !entry.name.starts_with("card") || entry.name.contains("-") { continue }
+        let uevent = read_file("/sys/class/drm/${entry.name}/device/uevent")
+        let driver = uevent_field(uevent, "DRIVER") ?? ""
+        let pci_id = uevent_field(uevent, "PCI_ID") ?? ""
+        if gpu_name(driver, pci_id) is .Some(name) { push_unique(mut out, name) }
+    }
+    if out.len() > 0 { return .Some(std.text.join(out, ", ")) }
+    let devices = std.sys.Fs.list("/sys/bus/pci/devices") catch { std.sys.IoError { .. } => [] }
+    for entry in devices {
+        let class_raw = read_file("/sys/bus/pci/devices/${entry.name}/class")
+        if !pci_class_is_display(class_raw) { continue }
+        let uevent = read_file("/sys/bus/pci/devices/${entry.name}/uevent")
+        let driver = uevent_field(uevent, "DRIVER") ?? ""
+        let pci_id = uevent_field(uevent, "PCI_ID") ?? ""
+        if gpu_name(driver, pci_id) is .Some(name) { push_unique(mut out, name) }
+    }
+    if out.len() > 0 { return .Some(std.text.join(out, ", ")) }
+    .None
+}
+
+pub fn collect_battery() -> Option<Battery> needs { std.sys.Fs } {
+    let entries = std.sys.Fs.list("/sys/class/power_supply") catch { std.sys.IoError { .. } => return .None }
+    for entry in entries {
+        let base = "/sys/class/power_supply/${entry.name}"
+        let kind = read_file("${base}/type").trim().clone()
+        if kind != "Battery" { continue }
+        let cap_text = read_file("${base}/capacity")
+        let has_cap = digits_only(cap_text.trim())
+        let percent = if has_cap {
+            parse_u64_or(cap_text.trim(), 0)
+        } else {
+            let now = parse_u64_or(read_file("${base}/energy_now").trim(), 0)
+            let full = parse_u64_or(read_file("${base}/energy_full").trim(), 0)
+            if full == 0 {
+                let cnow = parse_u64_or(read_file("${base}/charge_now").trim(), 0)
+                let cfull = parse_u64_or(read_file("${base}/charge_full").trim(), 0)
+                percent_of(cnow, cfull)
+            } else {
+                percent_of(now, full)
+            }
+        }
+        let full_check = if has_cap { true } else {
+            read_file("${base}/energy_full").trim().len() > 0
+                || read_file("${base}/charge_full").trim().len() > 0
+        }
+        if !full_check { continue }
+        let clamped = if percent > 100 { 100 } else { percent }
+        let raw_status = read_file("${base}/status").trim().clone()
+        let status = if raw_status.len() > 0 { raw_status } else { "Unknown" }
+        return .Some(Battery { percent: clamped, status })
+    }
+    .None
+}
+
+pub fn collect_disk() -> (u64, u64) needs { std.os.Libc, std.mem.Arena, HostSys } {
+    if !(std.os.target() is .Linux) { return (0, 0) }
+    let c = std.ffi.CStr.from_str("/") catch { std.Malformed { .. } => return (0, 0) }
+    let buf = StatVfs {
+        bsize: 0, frsize: 0, blocks: 0, bfree: 0, bavail: 0, files: 0, ffree: 0, favail: 0,
+        fsid: 0, flag: 0, namemax: 0, spare: [0; 6],
+    }
+    let rc = HostSys.statvfs(c, mut buf)
+    let unit = if buf.frsize > 0 { buf.frsize } else { buf.bsize }
+    if rc != 0 || unit == 0 { return (0, 0) }
+    let total = std.u64.saturating_mul(buf.blocks, unit)
+    let free = std.u64.saturating_mul(buf.bavail, unit)
+    let used = if total > free { total - free } else { 0 }
+    (used, total)
+}
+
+pub fn collect_ips() -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let v4 = parse_fib_trie(read_file("/proc/net/fib_trie"))
+    let n4 = 0u64
+    for ip in v4 {
+        if n4 >= 3 { break }
+        push_unique(mut out, ip)
+        n4 += 1
+    }
+    let v6 = parse_ipv6_table(read_file("/proc/net/if_inet6"))
+    let n6 = 0u64
+    for ip in v6 {
+        if n6 >= 2 { break }
+        push_unique(mut out, ip)
+        n6 += 1
+    }
+    out
+}
+
+fn clean_dmi(raw: str) -> str {
+    let v = collapse_spaces(raw)
+    if v.len() == 0 { return "" }
+    if v == "None" || v == "Default string" || v == "System Product Name" || v == "System manufacturer"
+        || v == "To Be Filled By O.E.M." || v == "To be filled by O.E.M." || v == "Not Specified"
+        || v == "Not Applicable" || v == "OEM" || v == "All Series" || v == "Type1ProductConfigId" {
+        return ""
+    }
+    v
+}
+
+pub fn collect_host_model() -> Option<str> needs { std.sys.Fs } {
+    let vendor = clean_dmi(read_file("/sys/devices/virtual/dmi/id/sys_vendor"))
+    let product = clean_dmi(read_file("/sys/devices/virtual/dmi/id/product_name"))
+    let model = if product.len() > 0 {
+        if vendor.len() > 0 && !product.starts_with(vendor) && !vendor.starts_with(product) {
+            "${vendor} ${product}"
+        } else {
+            product
+        }
+    } else {
+        vendor
+    }
+    if model.len() > 0 { return .Some(model) }
+    let arm = collapse_spaces(read_file("/proc/device-tree/model").replace("\u{0}", " "))
+    if arm.len() > 0 { return .Some(arm) }
+    .None
+}
+
+pub fn collect_fetch() -> Fetch needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, std.mem.Arena, HostSys } {
+    let f = Fetch.empty()
+    let user_raw = env_or("USER", "")
+    if user_raw.trim().len() > 0 { f.user = user_raw.trim().clone() }
+    else if env_or("LOGNAME", "").trim().len() > 0 { f.user = env_or("LOGNAME", "").trim().clone() }
+    let host_raw = env_hostname()
+    if host_raw.trim().len() > 0 { f.host = short_hostname(host_raw) }
+    f.host_model = collect_host_model()
+
+    let distro_text = read_file("/etc/os-release")
+    let os_text = if distro_text.len() > 0 { distro_text } else { read_file("/usr/lib/os-release") }
+    let os_info = parse_os_release(os_text)
+    f.arch = arch_name().clone()
+    f.os = os_display(os_info, f.arch)
+    if os_info.id.len() > 0 { f.distro = os_info.id.clone() }
+    f.distro_like = os_info.id_like.clone()
+
+    let kernel = read_file("/proc/sys/kernel/osrelease").trim().clone()
+    if kernel.len() > 0 { f.kernel = kernel }
+    f.uptime_seconds = parse_uptime(read_file("/proc/uptime"))
+    f.uptime = format_uptime(f.uptime_seconds)
+
+    if collect_packages() is .Some(pair) {
+        f.packages = .Some(pair.0)
+        f.package_manager = .Some(pair.1)
+    }
+    f.shell = collect_shell()
+    f.terminal = collect_terminal()
+    f.desktop = collect_desktop()
+
+    let cpu_info = parse_cpuinfo(read_file("/proc/cpuinfo"))
+    let cores = if cpu_info.cores > 0 { cpu_info.cores } else { std.os.cpu_count() }
+    cpu_info.cores = cores
+    if cpu_info.mhz_milli == 0 {
+        let khz = parse_u64_or(read_file("/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq"), 0)
+        if khz > 0 { cpu_info.mhz_milli = khz }
+    }
+    f.cpu = cpu_display(cpu_info)
+    f.cpu_cores = cores
+    f.gpu = collect_gpu()
+
+    let mem = parse_meminfo(read_file("/proc/meminfo"))
+    f.memory_total_bytes = mem.total
+    f.memory_used_bytes = mem_used(mem)
+    f.swap_total_bytes = mem.swap_total
+    f.swap_used_bytes = swap_used(mem)
+
+    let disk = collect_disk()
+    f.disk_used_bytes = disk.0
+    f.disk_total_bytes = disk.1
+    f.ip_addresses = collect_ips()
+    f.battery = collect_battery()
+    f
+}

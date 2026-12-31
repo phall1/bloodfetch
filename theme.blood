@@ -1,0 +1,157 @@
+/// The Blood palette, gradient ramp, and ANSI/256-colour encoders.
+namespace bloodfetch
+
+@derive(Copy, Eq, Show)
+pub struct Rgb {
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+}
+
+@derive(Copy, Eq, Show)
+pub struct ColorPlan {
+    pub enabled: bool,
+    pub truecolor: bool,
+}
+
+pub fn ColorPlan.off() -> ColorPlan {
+    ColorPlan { enabled: false, truecolor: false }
+}
+
+/// Decide color from the standard environment contract: NO_COLOR, FORCE_COLOR, CLICOLOR,
+/// TERM=dumb and tty detection through std, then pick truecolor or 256-colour output.
+pub fn color_plan(no_color: bool) -> ColorPlan needs { std.sys.Env, std.sys.Stdio, std.os.Libc } {
+    if no_color { return ColorPlan.off() }
+    if !std.sys.ColorMode.Auto.is_enabled(1) { return ColorPlan.off() }
+    let truecolor = env_truecolor()
+    ColorPlan { enabled: true, truecolor }
+}
+
+fn env_truecolor() -> bool needs { std.sys.Env } {
+    if std.sys.Env.var("COLORTERM") is .Some(v) {
+        let low = std.text.ascii_lower_str(v)
+        if low.contains("truecolor") || low.contains("24bit") { return true }
+    }
+    if std.sys.Env.var("TERM") is .Some(v) {
+        let low = std.text.ascii_lower_str(v)
+        if low.contains("direct") || low.contains("truecolor") || low.contains("kitty")
+            || low.contains("ghostty") || low.contains("wezterm") || low.contains("alacritty")
+            || low.contains("foot") || low.contains("contour") || low.contains("rio") {
+            return true
+        }
+    }
+    false
+}
+
+fn mix_channel(a: u8, b: u8, f: u64, span: u64) -> u8 {
+    let af = a.to_u64()
+    let bf = b.to_u64()
+    let v = if bf >= af {
+        af + ((bf - af) * f + span / 2) / span
+    } else {
+        af - ((af - bf) * f + span / 2) / span
+    }
+    if v > 255 { 255 } else { v.to_u8() }
+}
+
+/// Sample the Blood ramp at `pos`/`max`: hot pink -> arterial red -> oxblood.
+pub fn ramp(pos: u64, max: u64) -> Rgb {
+    let p = if max == 0 { 0 } else if pos >= max { 255 } else { pos * 255 / max }
+    let stops: [Rgb; 5] = [
+        Rgb { r: 255, g: 94, b: 138 },
+        Rgb { r: 255, g: 42, b: 92 },
+        Rgb { r: 224, g: 18, b: 57 },
+        Rgb { r: 150, g: 12, b: 42 },
+        Rgb { r: 82, g: 7, b: 26 },
+    ]
+    let at: [u64; 5] = [0, 62, 128, 194, 255]
+    if p <= at[0] { return stops[0] }
+    let i = 1u64
+    while i < 5 {
+        if p <= at[i] {
+            let span = at[i] - at[i - 1]
+            let f = p - at[i - 1]
+            let a = stops[i - 1]
+            let b = stops[i]
+            return Rgb {
+                r: mix_channel(a.r, b.r, f, span),
+                g: mix_channel(a.g, b.g, f, span),
+                b: mix_channel(a.b, b.b, f, span),
+            }
+        }
+        i += 1
+    }
+    stops[4]
+}
+
+/// Row-label colour: stays in the bright upper half of the ramp so labels remain readable.
+pub fn label_rgb(index: u64, count: u64) -> Rgb {
+    let denom = if count > 1 { count - 1 } else { 1 }
+    let clamped = if index >= denom { denom } else { index }
+    ramp(18 + clamped * 118 / denom, 255)
+}
+
+pub fn value_rgb() -> Rgb {
+    Rgb { r: 242, g: 233, b: 237 }
+}
+
+pub fn dim_rgb() -> Rgb {
+    Rgb { r: 123, g: 62, b: 78 }
+}
+
+pub fn bar_empty_rgb() -> Rgb {
+    Rgb { r: 74, g: 30, b: 42 }
+}
+
+pub fn bar_fill_rgb(pos: u64, max: u64) -> Rgb {
+    let m = if max == 0 { 1 } else { max }
+    let p = if pos >= m { m - 1 } else { pos }
+    ramp(p * 150 / m, 255)
+}
+
+pub fn xterm256(c: Rgb) -> u64 {
+    if c.r == c.g && c.g == c.b {
+        if c.r < 8 { return 16 }
+        if c.r > 248 { return 231 }
+        return 232 + (c.r.to_u64() - 8) / 10
+    }
+    let ri = cube_index(c.r)
+    let gi = cube_index(c.g)
+    let bi = cube_index(c.b)
+    16 + 36 * ri + 6 * gi + bi
+}
+
+fn cube_index(v: u8) -> u64 {
+    if v < 48 { 0 }
+    else if v < 115 { 1 }
+    else if v < 155 { 2 }
+    else if v < 195 { 3 }
+    else if v < 235 { 4 }
+    else { 5 }
+}
+
+pub fn sgr_fg(c: Rgb, truecolor: bool) -> str {
+    if truecolor {
+        "\u{1b}[38;2;${c.r};${c.g};${c.b}m"
+    } else {
+        "\u{1b}[38;5;${xterm256(c)}m"
+    }
+}
+
+pub fn sgr_bold_fg(c: Rgb, truecolor: bool) -> str {
+    if truecolor {
+        "\u{1b}[1;38;2;${c.r};${c.g};${c.b}m"
+    } else {
+        "\u{1b}[1;38;5;${xterm256(c)}m"
+    }
+}
+
+pub fn sgr_reset() -> str {
+    "\u{1b}[0m"
+}
+
+/// One palette swatch: two cells painted with the terminal's 16-colour ANSI palette.
+pub fn palette_swatch(index: u64) -> str {
+    let code = if index < 8 { 40 + index } else { 100 + (index - 8) }
+    "\u{1b}[${code}m  \u{1b}[0m"
+}

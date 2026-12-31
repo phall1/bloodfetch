@@ -1,0 +1,110 @@
+/// Terminal cell width, wrapping, clipping and padding. Pure string helpers only.
+namespace bloodfetch
+
+/// Terminal cells taken by `s` (grapheme clusters, East Asian widths, combining marks).
+pub fn display_width(s: str) -> u64 {
+    let cells = 0u64
+    let i = 0u64
+    while i < s.len() {
+        let end = std.text.next_grapheme(s, i)
+        cells += std.text.grapheme_width(s[i..end])
+        i = end
+    }
+    cells
+}
+
+/// Split one long token into pieces no wider than `width` cells.
+pub fn hard_split(s: str, width: u64) -> Vec<str> {
+    let w = if width == 0 { 1 } else { width }
+    let out: Vec<str> = []
+    if s.len() == 0 {
+        out.push("")
+        return out
+    }
+    let start = 0u64
+    let cells = 0u64
+    let i = 0u64
+    while i < s.len() {
+        let end = std.text.next_grapheme(s, i)
+        let gw = std.text.grapheme_width(s[i..end])
+        if cells > 0 && cells + gw > w {
+            out.push(s[start..i].clone())
+            start = i
+            cells = 0
+        }
+        cells += gw
+        i = end
+    }
+    if start < s.len() {
+        out.push(s[start..s.len()].clone())
+    }
+    out
+}
+
+/// Greedy word wrap at spaces, hard-splitting words longer than a line.
+pub fn wrap_text(s: str, width: u64) -> Vec<str> {
+    let w = if width == 0 { 1 } else { width }
+    let out: Vec<str> = []
+    let line = ""
+    let line_w = 0u64
+    for raw in s.split(" ") {
+        let word = raw.trim()
+        if word.len() == 0 { continue }
+        let ww = display_width(word)
+        if ww > w {
+            if line_w > 0 {
+                out.push(line.clone())
+                line = ""
+                line_w = 0
+            }
+            let pieces = hard_split(word, w)
+            let last = pieces.len() - 1
+            for k in 0..last {
+                out.push(pieces[k].clone())
+            }
+            line = pieces[last].clone()
+            line_w = display_width(line)
+        } else if line_w == 0 {
+            line = word.clone()
+            line_w = ww
+        } else if line_w + 1 + ww <= w {
+            line.push(" ")
+            line.push(word)
+            line_w += 1 + ww
+        } else {
+            out.push(line.clone())
+            line = word.clone()
+            line_w = ww
+        }
+    }
+    if line_w > 0 || out.len() == 0 {
+        out.push(line.clone())
+    }
+    out
+}
+
+pub fn spaces(n: u64) -> str {
+    let out = ""
+    let i = 0u64
+    while i < n {
+        out.push(" ")
+        i += 1
+    }
+    out
+}
+
+pub fn pad_left(s: str, width: u64) -> str {
+    let w = display_width(s)
+    if w >= width { return s.clone() }
+    "${spaces(width - w)}${s}"
+}
+
+/// Most cells any single line occupies.
+pub fn max_line_width(lines: Vec<str>) -> u64 {
+    let best = 0u64
+    for line in lines {
+        let w = display_width(line)
+        if w > best { best = w }
+    }
+    best
+}
