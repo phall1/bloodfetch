@@ -1,0 +1,14 @@
+/// `bloodfetch-cli`: the thin executable. Parses argv, collects readings through
+/// `bloodfetch.probe`, and renders them with the pure `bloodfetch` library.
+Package {
+    name: "bloodfetch_cli"
+    version: "0.2.0"
+    src: "."
+    deps: [
+        Dep { name: "bloodfetch", caps: [] },
+        Dep { name: "bloodfetch.probe", caps: [.Env, .Fs, .Process, .Stdio], allow_ffi: true },
+    ]
+    caps: [.Env, .Fs, .Process, .Stdio]
+    test_caps: []
+    ffi: Ffi { symbols: [] }
+}
