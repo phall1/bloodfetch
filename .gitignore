@@ -1,4 +1,4 @@
 .blood/
 /bloodfetch
-bloodfetch-*
+/bloodfetch-*
 *.o
